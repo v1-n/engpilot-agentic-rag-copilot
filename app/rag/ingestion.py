@@ -1,5 +1,6 @@
 import html
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -233,6 +234,12 @@ def store_in_chromadb(chunks: list[Document], embeddings) -> None:
     )
 
     print(f"Upserted {len(chunks)} chunks (total in '{COLLECTION_NAME}': {collection.count()})")
+
+    # If retriever is already loaded in the same process (e.g., FastAPI /api/ingest),
+    # clear its lru_cache so BM25 & collection reflect the updated chunks immediately.
+    retriever_mod = sys.modules.get("app.rag.retriever")
+    if retriever_mod is not None and hasattr(retriever_mod, "clear_retriever_cache"):
+        retriever_mod.clear_retriever_cache()
 
 
 def ingest_documents() -> None:

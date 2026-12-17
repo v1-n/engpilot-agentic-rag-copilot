@@ -24,8 +24,9 @@ def get_collection():
 
 
 def tokenize(text: str) -> list[str]:
-    # 1. Unescape Docling's Markdown backslashes (e.g., user\_devices -> user_devices)
+    # 1. Unescape Docling's Markdown backslashes and strip possessives ('s / ’s)
     clean_text = text.replace("\\_", "_").replace("\\-", "-")
+    clean_text = re.sub(r"['’]s\b", "", clean_text)
 
     # 2. Extract words and code identifiers before lowercasing
     raw_tokens = re.findall(r"[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*", clean_text)
@@ -66,6 +67,12 @@ def get_bm25_index():
     print(f"BM25 index created with {len(documents)} chunks")
 
     return bm25, ids, documents, metadatas
+
+
+def clear_retriever_cache() -> None:
+    """Invalidate cached Chroma collection handle and BM25 index after re-ingestion."""
+    get_bm25_index.cache_clear()
+    get_collection.cache_clear()
 
 
 def matches_filters(metadata: dict, filters: dict | None) -> bool:
@@ -259,7 +266,7 @@ def hybrid_search(
 
 if __name__ == "__main__":
     results = hybrid_search(
-        "UnknownHostException for MySQL Host",
+        "What is the CEO's phone number?",
         filters={"role_developer": True},
         final_top_k=4,
     )
