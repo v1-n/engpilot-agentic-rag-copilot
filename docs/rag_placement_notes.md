@@ -68,20 +68,111 @@ Prepares raw company data so it can be searched semantically.
   * LLMs also have a **`Context size`** window—smaller, focused chunks ensure retrieved context fits cleanly into the LLM prompt without losing important details or inflating token cost.
 * **Vector DB & `Similarity Search`:** Each chunk is converted (`Text → Vectors`) and stored in the `Vector DB`. At query time, the DB performs **similarity search** (e.g., cosine similarity) to return the closest matching chunks.
 
-![img_4.png](img_4.png)
-add this notes also 
+#### Hybrid Search Architecture (Dense + Sparse Retrieval)
+![How Hybrid Search Works](img_4.png)
 
-![img_5.png](img_5.png)
-this diagrm of . Reciprocal Rank Fusion (RRF)
-![img_6.png](img_6.png)this also calculation of RRF
-so give nots for both
+Pure vector search captures meaning well but struggles with exact error codes (`HikariPool-1`, `HTTP 405`, `Exit 137`), names, and rare identifiers. **Hybrid Search** solves this by running **two retrievers in parallel** and merging their results:
 
-explain how BM25 work
+1. **Indexing (Offline):** Every document chunk is indexed in two representations:
+   * **Sparse Representation (`TF-IDF` / `BoW` / `BM25`):** High-dimensional sparse matrix based on exact keyword counts and rarity.
+   * **Dense Vectors (`OpenAI`, `Ollama`, `HuggingFace Embeddings`):** Low-dimensional semantic vectors (e.g., 384 dims in `all-MiniLM-L6-v2`) stored in a Vector DB.
+2. **Querying (Online):** The user query is converted into **both** a dense vector and sparse keyword tokens:
+   * **Vector Search (Semantic Search)** returns `Result 2` (ranked by semantic similarity).
+   * **Keyword Search (`BM25`)** returns `Result 1` (ranked by exact term match).
+3. **Fusion / Weighting $\rightarrow$ Final Result:** Both lists are merged (using **Reciprocal Rank Fusion** or weighted combination) into one unified top-$k$ context sent to the **LLM** to generate the response.
 
-exmpain ann
-hnsw with daigram
+---
 
-also explain l2,ip,cosine in chromadb
+#### How BM25 (Okapi BM25) Works
+
+**BM25** (*Best Matching 25*) is the industry-standard sparse keyword ranking algorithm—an improved, production-grade upgrade over basic TF-IDF.
+
+Given a query $Q$ with keywords $q_1, q_2, \dots, q_n$ and a document $D$:
+$$\text{BM25}(D, Q) = \sum_{i=1}^{n} \text{IDF}(q_i) \cdot \frac{f(q_i, D) \cdot (k_1 + 1)}{f(q_i, D) + k_1 \cdot \left(1 - b + b \cdot \frac{|D|}{\text{avgdl}}\right)}$$
+
+**Three Core Ideas That Make BM25 Better Than TF / TF-IDF:**
+1. **IDF (Inverse Document Frequency — Rarity Weighting):**
+   * Rare technical tokens (like `HikariPool-1` or `NonUniqueResultException`) get a **very high** score; common words appearing in many chunks get a **low** score.
+2. **TF Saturation ($k_1$, usually `1.2`–`1.5`):**
+   * In raw TF-IDF, repeating a word 50 times gives 50x the score (spamming!). In BM25, term frequency **saturates**—seeing `HikariPool` 3 times helps, but seeing it 50 times barely adds more score.
+3. **Document Length Normalization ($b$, usually `0.75`):**
+   * Compares chunk length $|D|$ against the average chunk length ($\text{avgdl}$). A short focused chunk mentioning `405 Method Not Allowed` scores higher than a massive 2,000-word file that happens to mention `405` once in passing.
+
+---
+
+#### Reciprocal Rank Fusion (RRF) — Diagram & Calculation
+![Reciprocal Rank Fusion Diagram](img_5.png)
+
+![Reciprocal Rank Fusion Calculation](img_6.png)
+
+**Why RRF?** Vector Search outputs Cosine/L2 distances (`0.0–1.0` or `0–2`) while BM25 outputs unbounded keyword scores (`0–25+`). Because their scales are incompatible, you **cannot** directly add raw scores. **RRF ignores raw scores and combines documents using only their rank positions ($R_d$):**
+
+$$\text{RRF\_Score}(d) = \sum_{r \in \text{retrievers}} \frac{1}{c + R_d}$$
+
+* $R_d$: Rank of document $d$ in that retriever's list (`1, 2, 3, ...`).
+* $c$ (often written $k$): Smoothing constant (typically **`60`** in production, or **`0`** in simplified hand-calculations as shown on the whiteboard above).
+
+**Walkthrough From the Whiteboard (`img_5.png` & `img_6.png`):**
+Suppose **Dense Vector Search (`Result1`)** ranks `[Doc 1, Doc 2, Doc 3, Doc 4, Doc 5]` and **Keyword Search (`Result2`)** ranks `[Doc 4, Doc 3, Doc 2, Doc 5, Doc 1]`:
+
+* **Simplified ($c = 0$, $\sum \frac{1}{R_d}$):**
+  * **Doc 1:** $\frac{1}{1} + \frac{1}{5} = 1.0 + 0.2 = \mathbf{1.20}$
+  * **Doc 2:** $\frac{1}{2} + \frac{1}{3} = 0.5 + 0.33 = \mathbf{0.83}$
+  * **Doc 3:** $\frac{1}{3} + \frac{1}{2} = 0.33 + 0.5 = \mathbf{0.83}$
+  * **Doc 4:** $\frac{1}{4} + \frac{1}{1} = 0.25 + 1.0 = \mathbf{1.25}$ *(Ranks #1 overall!)*
+  * **Doc 5:** $\frac{1}{5} + \frac{1}{4} = 0.20 + 0.25 = \mathbf{0.45}$
+* **Production ($c = 60$, used in `EngPilot`):**
+  * Prevents a single #1 outlier in one list from overpowering a document that consistently ranked #2 or #3 in **both** lists.
+  * Can also be combined with **alpha weighting** (e.g., `50%` semantic + `50%` keyword, or `70%` semantic + `30%` keyword) if one retriever is stronger for your domain.
+
+---
+
+#### ANN (Approximate Nearest Neighbor) & HNSW Diagram
+
+**What is ANN?**
+Exact vector search (**Flat / Brute Force**) compares your query against 100% of stored vectors ($O(N \cdot d)$)—too slow at millions of records. **ANN (Approximate Nearest Neighbor)** trades `< 1–2%` recall for **$100\times–1000\times$ faster search** by using smart indexes (graphs or clusters) to inspect only a tiny fraction of candidate vectors.
+
+**How HNSW (Hierarchical Navigable Small World) Works:**
+HNSW builds a **multi-layered proximity graph** (like a **Skip List** combined with express highways + local streets):
+
+```text
+Layer 2 (Express Highways — sparse long-range links):
+  [Entry] ------------------------------> [Node A] --------------------> [Node X]
+                                              |
+                                              v  (drop down a layer)
+Layer 1 (Regional Roads — medium-range links):
+  [Node P] -----> [Node A] -----> [Node M] -----> [Node Q] -----> [Node X]
+                                     |
+                                     v  (drop to ground layer)
+Layer 0 (Local Streets — ALL vectors with dense neighbor links):
+  [v1] -- [v2] -- [Node M] -- [Target*] -- [v5] -- [Node Q] -- [v7] ...
+```
+
+1. **Top layers** have few nodes connected by **long jumps** to zoom across the vector space quickly.
+2. **Search starts at an entry node in the top layer**, greedily hops to whichever neighbor is closest to the query, drops down when it reaches a local minimum, and repeats until **Layer 0** (where `efSearch` controls how many final candidates are checked).
+3. **Key HNSW Parameters:**
+   * `M`: Max neighbor links per node (higher $M$ = higher recall, more RAM).
+   * `efConstruction`: Search width while building the graph (higher = better index quality, slower indexing).
+   * `efSearch`: Search width at query time (higher = higher recall, slightly slower query).
+4. **Complexity:** $O(\log N \cdot d)$ query time, $O(N \cdot (d + M))$ RAM (for full comparison with Flat & IVF, see Section 6).
+
+---
+
+#### ChromaDB Distance Metrics: `l2` vs `ip` vs `cosine`
+
+ChromaDB supports 3 distance functions via `collection = client.get_or_create_collection(name=..., metadata={"hnsw:space": "<metric>"})`. In ChromaDB, **smaller distance always means MORE similar**:
+
+| Metric (`hnsw:space`) | Formula in ChromaDB | Range | Sensitive to Vector Length? | Notes & When to Use |
+| :--- | :--- | :--- | :--- | :--- |
+| **`l2`** *(Default)* | $\sum (u_i - v_i)^2$ *(Squared Euclidean)* | $[0, \infty)$ *(or $[0, 4]$ if unit-normalized)* | **Yes** (unless normalized) | Measures straight-line distance between vector tips. Default when `metadata` is `None`. |
+| **`ip`** *(Inner Product)* | $1 - (u \cdot v)$ | $(-\infty, \infty)$ | **Yes** | Fastest computation (no square roots/divisions). Used with unnormalized embeddings where magnitude encodes importance, or normalized embeddings. |
+| **`cosine`** *(Recommended for Text)* | $1 - \frac{u \cdot v}{\|u\|\|v\|}$ | $[0, 2]$ ($0$ = identical, $1$ = 90°, $2$ = opposite) | **No** (angle only) | **Best for RAG text embeddings.** Easy conversion to similarity: $\text{similarity} = 1 - \text{distance} \in [-1, 1]$. |
+
+> **Key Interview Insight:** If your embedding model produces **unit-normalized vectors** ($\|u\| = \|v\| = 1$, like `all-MiniLM-L6-v2` or `normalize_embeddings=True`), then:
+> * $\text{L2}^2 = 2(1 - \cos\theta) = 2 \cdot d_{\text{cosine}}$
+> * $d_{\text{ip}} = 1 - u\cdot v = d_{\text{cosine}}$
+> So all three metrics produce the **exact same ranking order** for normalized vectors—only the numeric scale differs!
+
 
 ### B. Retrieval & Generation Pipeline (Online / Query Time)
 Runs whenever a user asks a question (e.g., *"What is the leave policy?"*).

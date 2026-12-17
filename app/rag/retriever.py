@@ -1,32 +1,27 @@
 import re
+from functools import lru_cache
 from pathlib import Path
 import chromadb
 from rank_bm25 import BM25Okapi
-from app.rag.ingestion import COLLECTION_NAME, DATA_DIR, get_embedding_model
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
-
-
+from app.rag.ingestion import COLLECTION_NAME, get_embedding_model
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 VECTOR_STORE = BASE_DIR / "data" / "vector_store"
 
-
 TOP_K = 10
 FINAL_TOP_K = 4
 RRF_K = 60
-
-
-embedding_model =get_embedding_model()
-
-client = chromadb.PersistentClient(
-    path=str(VECTOR_STORE)
-)
-
-collection = client.get_collection(
-    name=COLLECTION_NAME
-)
+MIN_SIMILARITY = 0.30
 
 STOPWORDS = set(ENGLISH_STOP_WORDS) - {"not", "no", "never"}
+
+
+@lru_cache(maxsize=1)
+def get_collection():
+    client = chromadb.PersistentClient(path=str(VECTOR_STORE))
+    return client.get_collection(name=COLLECTION_NAME)
+
 
 def tokenize(text: str) -> list[str]:
     # 1. Unescape Docling's Markdown backslashes (e.g., user\_devices -> user_devices)
@@ -54,11 +49,12 @@ def tokenize(text: str) -> list[str]:
 
     return final_tokens
 
-def build_bm25_index():
-    records = collection.get(
-        include=['documents','metadatas']
-    )
-    ids = records['ids']
+
+@lru_cache(maxsize=1)
+def get_bm25_index():
+    collection = get_collection()
+    records = collection.get(include=["documents", "metadatas"])
+    ids = records["ids"]
     documents = records["documents"]
     metadatas = records["metadatas"]
 
@@ -71,75 +67,201 @@ def build_bm25_index():
 
     return bm25, ids, documents, metadatas
 
+
+def matches_filters(metadata: dict, filters: dict | None) -> bool:
+    if not filters:
+        return True
+    for key, value in filters.items():
+        if metadata.get(key) != value:
+            return False
+    return True
+
+
 def sparse_search(
     query: str,
     bm25: BM25Okapi,
     ids: list[str],
     documents: list[str],
     metadatas: list[dict],
+    filters: dict | None = None,
     top_k: int = TOP_K,
 ) -> list[dict]:
+    if not query or not query.strip():
+        return []
 
     tokenized_query = tokenize(query)
     if not tokenized_query:
         return []
+
     doc_scores = bm25.get_scores(tokenized_query)
 
     ranked_indices = sorted(
         range(len(doc_scores)),
         key=lambda k: doc_scores[k],
-        reverse=True
+        reverse=True,
     )
 
-    ranked_results=[]
+    ranked_results = []
     for index in ranked_indices:
-        if doc_scores[index]<=0:
+        if doc_scores[index] <= 0:
             break
+        if not matches_filters(metadatas[index], filters):
+            continue
+
         ranked_results.append({
             "id": ids[index],
             "document": documents[index],
             "metadata": metadatas[index],
-            "bm25_score": float(doc_scores[index])
+            "bm25_score": float(doc_scores[index]),
         })
         if len(ranked_results) == top_k:
             break
+
     return ranked_results
+
+
+def build_chroma_filter(filters: dict | None) -> dict | None:
+    if not filters:
+        return None
+    if len(filters) == 1:
+        key, value = next(iter(filters.items()))
+        return {key: value}
+    return {
+        "$and": [
+            {key: value}
+            for key, value in filters.items()
+        ]
+    }
+
 
 def dense_search(
     query: str,
-    top_k: int = TOP_K
-):
+    filters: dict | None = None,
+    top_k: int = TOP_K,
+    min_similarity: float = MIN_SIMILARITY,
+) -> list[dict]:
+    if not query or not query.strip():
+        return []
+
+    collection = get_collection()
+    total_count = collection.count()
+    if total_count == 0:
+        return []
+
+    embedding_model = get_embedding_model()
     query_vec = embedding_model.encode(
         query,
         convert_to_numpy=True,
-        normalize_embeddings=True
-    )
-    results = collection.query(
-        query_embeddings=[query_vec.tolist()],
-        n_results=top_k,
-        include=["documents","metadatas","distances"]
+        normalize_embeddings=True,
     )
 
-    ranked_results=[]
-    ids = results["ids"][0]
-    documents = results["documents"][0]
-    metadatas = results["metadatas"][0]
-    distances = results["distances"][0]
-    for doc_id, doc, meta, dist in zip(ids, documents, metadatas, distances):
+    results = collection.query(
+        query_embeddings=[query_vec.tolist()],
+        n_results=min(top_k, total_count),
+        where=build_chroma_filter(filters),
+        include=["documents", "metadatas", "distances"],
+    )
+
+    ranked_results = []
+    for doc_id, doc, meta, dist in zip(
+        results["ids"][0],
+        results["documents"][0],
+        results["metadatas"][0],
+        results["distances"][0],
+    ):
+        similarity = float(1.0 - dist)
+        if similarity < min_similarity:
+            continue
+
         ranked_results.append({
             "id": doc_id,
             "document": doc,
             "metadata": meta,
             "distance": float(dist),
+            "similarity": similarity,
         })
 
     return ranked_results
 
-bm25,ids,documents,metadatas = build_bm25_index()
 
-# sparse_results=sparse_search("UnknownHostException for MySQL Host",bm25,ids, documents, metadatas)
-# print(sparse_results)
+def _format_citation(metadata: dict) -> str:
+    source = metadata.get("source_file", "unknown_source")
+    section = metadata.get("Header 2") or metadata.get("Header 1")
+    if section:
+        return f"[{source} § {section}]"
+    return f"[{source}]"
 
-dense_results=dense_search("UnknownHostException for MySQL Host")
-for i in dense_results:
-    print(i,"")
+
+def reciprocal_rank_fusion(
+    sparse_results: list[dict],
+    dense_results: list[dict],
+    final_top_k: int = FINAL_TOP_K,
+) -> list[dict]:
+    fused_results = {}
+
+    for results in [sparse_results, dense_results]:
+        for rank, result in enumerate(results, start=1):
+            chunk_id = result["id"]
+            rrf_score = 1.0 / (RRF_K + rank)
+
+            if chunk_id not in fused_results:
+                fused_results[chunk_id] = {
+                    **result,
+                    "citation": _format_citation(result.get("metadata", {})),
+                    "rrf_score": 0.0,
+                }
+            else:
+                if "similarity" in result:
+                    fused_results[chunk_id]["similarity"] = result["similarity"]
+                if "bm25_score" in result:
+                    fused_results[chunk_id]["bm25_score"] = result["bm25_score"]
+
+            fused_results[chunk_id]["rrf_score"] += rrf_score
+
+    final_results = sorted(
+        fused_results.values(),
+        key=lambda item: item["rrf_score"],
+        reverse=True,
+    )
+
+    return final_results[:final_top_k]
+
+
+def hybrid_search(
+    query: str,
+    filters: dict | None = None,
+    top_k: int = TOP_K,
+    final_top_k: int = FINAL_TOP_K,
+) -> list[dict]:
+    bm25, ids, documents, metadatas = get_bm25_index()
+
+    dense_results = dense_search(
+        query=query,
+        filters=filters,
+        top_k=top_k,
+    )
+    sparse_results = sparse_search(
+        query=query,
+        bm25=bm25,
+        ids=ids,
+        documents=documents,
+        metadatas=metadatas,
+        filters=filters,
+        top_k=top_k,
+    )
+
+    return reciprocal_rank_fusion(
+        sparse_results=sparse_results,
+        dense_results=dense_results,
+        final_top_k=final_top_k,
+    )
+
+
+if __name__ == "__main__":
+    results = hybrid_search(
+        "UnknownHostException for MySQL Host",
+        filters={"role_developer": True},
+        final_top_k=4,
+    )
+    for r in results:
+        print(f"{r['citation']} | rrf={r['rrf_score']:.4f} | sim={r.get('similarity')} | bm25={r.get('bm25_score')}")
