@@ -68,6 +68,21 @@ Prepares raw company data so it can be searched semantically.
   * LLMs also have a **`Context size`** window—smaller, focused chunks ensure retrieved context fits cleanly into the LLM prompt without losing important details or inflating token cost.
 * **Vector DB & `Similarity Search`:** Each chunk is converted (`Text → Vectors`) and stored in the `Vector DB`. At query time, the DB performs **similarity search** (e.g., cosine similarity) to return the closest matching chunks.
 
+![img_4.png](img_4.png)
+add this notes also 
+
+![img_5.png](img_5.png)
+this diagrm of . Reciprocal Rank Fusion (RRF)
+![img_6.png](img_6.png)this also calculation of RRF
+so give nots for both
+
+explain how BM25 work
+
+exmpain ann
+hnsw with daigram
+
+also explain l2,ip,cosine in chromadb
+
 ### B. Retrieval & Generation Pipeline (Online / Query Time)
 Runs whenever a user asks a question (e.g., *"What is the leave policy?"*).
 

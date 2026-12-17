@@ -176,6 +176,7 @@ def generate_embeddings(chunks: list[Document]):
         texts,
         convert_to_numpy=True,
         show_progress_bar=False,
+        normalize_embeddings=True
     )
 
 
@@ -210,7 +211,15 @@ def store_in_chromadb(chunks: list[Document], embeddings) -> None:
         return
 
     client = chromadb.PersistentClient(path=str(DATA_DIR / "vector_store"))
-    collection = client.get_or_create_collection(name=COLLECTION_NAME)
+    collection = client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        configuration={
+            "hnsw":{
+                "space":"cosine",
+                "ef_construction": 200
+            }
+        }
+    )
 
     ids = [chunk.metadata["chunk_id"] for chunk in chunks]
     documents = [chunk.page_content for chunk in chunks]
