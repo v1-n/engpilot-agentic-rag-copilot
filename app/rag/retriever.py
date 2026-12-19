@@ -2,6 +2,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 import chromadb
+from rich.pretty import pprint
 from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from app.rag.ingestion import COLLECTION_NAME, get_embedding_model
@@ -257,11 +258,12 @@ def hybrid_search(
         top_k=top_k,
     )
 
-    return reciprocal_rank_fusion(
+    final_results=reciprocal_rank_fusion(
         sparse_results=sparse_results,
         dense_results=dense_results,
         final_top_k=final_top_k,
     )
+    return final_results
 
 
 if __name__ == "__main__":
@@ -270,5 +272,6 @@ if __name__ == "__main__":
         filters={"role_developer": True},
         final_top_k=4,
     )
-    for r in results:
-        print(f"{r['citation']} | rrf={r['rrf_score']:.4f} | sim={r.get('similarity')} | bm25={r.get('bm25_score')}")
+
+    pprint(results, expand_all=True)
+    print("*"*10)
