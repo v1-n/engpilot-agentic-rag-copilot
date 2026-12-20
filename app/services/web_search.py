@@ -46,6 +46,7 @@ def search_web(query: str, max_results: int = 3) -> list[dict]:
 
 
 if __name__ == "__main__":
+
     results = search_web("Render cloud service status outage")
     for i, item in enumerate(results, start=1):
         print(

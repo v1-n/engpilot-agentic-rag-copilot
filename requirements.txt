@@ -23,3 +23,6 @@ numpy
 scikit-learn
 
 rich
+
+pytest
+pytest-mock

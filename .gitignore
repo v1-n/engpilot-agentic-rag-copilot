@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 .idea/
 data/vector_store/
+.pytest_cache/

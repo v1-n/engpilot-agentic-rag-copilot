@@ -423,6 +423,7 @@ def run_copilot(question: str, filters: dict | None = None) -> dict:
 
 
 if __name__ == "__main__":
+    print(app.get_graph().draw_mermaid())
     test_questions = [
         # "Hey! Who are you and what can you help me with?",
         "What is the CEO's phone number?",
