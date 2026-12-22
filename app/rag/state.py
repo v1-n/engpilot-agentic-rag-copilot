@@ -12,6 +12,13 @@ class RouteDecision(BaseModel):
         description="The destination route for the user's query."
     )
     reason: str = Field(description="Brief reason for choosing this route.")
+    allow_web: bool = Field(
+        default=False,
+        description=(
+            "True ONLY for live vendor/cloud outages, third-party library status, "
+            "or public CVEs. False for purely internal company/app questions."
+        ),
+    )
 
 
 class GradeDecision(BaseModel):
@@ -54,6 +61,9 @@ class EngPilotState(TypedDict):
     answer: str
     citations: list[str]
     trace: Annotated[list[dict], operator.add]
+    role:str
+    allow_web:bool
+    web_error: bool
 
 
 

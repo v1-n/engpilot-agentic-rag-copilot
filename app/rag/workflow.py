@@ -13,11 +13,12 @@ from app.rag.prompts import (
     GENERATE_SYSTEM_PROMPT
 )
 from app.rag.state import EngPilotState, RouteDecision,GradeDecision,RewriteDecision
-from app.rag.retriever import hybrid_search
+from app.rag.retriever import ALLOWED_ROLES, hybrid_search
 from app.services.web_search import search_web
 
 MAX_RETRIES=1
 load_dotenv()
+
 
 def get_llm(model:str="openai/gpt-oss-20b",temperature: float = 0.0) -> ChatGroq:
     api_key = os.getenv("GROQ_API_KEY")
@@ -36,8 +37,9 @@ def route_node(state:EngPilotState)->dict:
     if not question:
         return {
             "route": "blocked",
+            "allow_web": False,
             "search_query": "",
-            "trace": [{"node": "route", "route": "blocked", "reason": "Empty query"}],
+            "trace": [{"node": "route", "route": "blocked","allow_web": False, "reason": "Empty query"}],
         }
 
     llm=get_llm()
@@ -54,10 +56,12 @@ def route_node(state:EngPilotState)->dict:
 
     return {
         "route": decision.route,
+        "allow_web": decision.allow_web,
         "search_query":state["question"],
         "trace":[
             {
                 "node":"route",
+                "allow_web": decision.allow_web,
                 "route": decision.route,
                 "reason": decision.reason,
             }
@@ -96,11 +100,13 @@ def retrieve_node(state: EngPilotState) -> dict:
     """Retrieve matching chunks using hybrid search (dense + BM25 + RRF)."""
     query = state.get("search_query") or state["question"]
     filters = state.get("filters")
+    role = state.get("role", "developer")
 
     docs = hybrid_search(
         query=query,
         filters=filters,
         final_top_k=4,
+        role=role,
     )
 
     citations = [d["citation"] for d in docs if "citation" in d]
@@ -112,6 +118,7 @@ def retrieve_node(state: EngPilotState) -> dict:
                 "node": "retrieve",
                 "query": query,
                 "filters": filters,
+                "role": role,
                 "num_docs": len(docs),
                 "citations": citations,
             }
@@ -160,7 +167,7 @@ def grade_node(state:EngPilotState)-> dict:
         ("system", GRADER_SYSTEM_PROMPT),
         (
             "human",
-            f"Question: {state['question']}\n\nCandidate Chunks:\n{chunks_text}"
+            f"Question: {state['question']}\n\nCandidate Chunks:\n<context>\n{chunks_text}\n</context>",
         ),
     ]
     decision=grader_llm.invoke(messages)
@@ -237,13 +244,29 @@ def web_search_node(state:EngPilotState)->dict:
     web_query = decision.rewritten_query.strip() or state["question"]
     web_results = search_web(web_query, max_results=3)
 
+    if web_results is None:
+        return {
+            "web_results": [],
+            "web_error": True,
+            "trace": [
+                {
+                    "node": "web_search",
+                    "query": web_query,
+                    "num_results": 0,
+                    "web_error": True,
+                }
+            ],
+        }
+
     return {
         "web_results": web_results,
+        "web_error": False,
         "trace": [
             {
                 "node": "web_search",
                 "query": web_query,
                 "num_results": len(web_results),
+                "web_error": False,
             }
         ],
     }
@@ -254,6 +277,22 @@ def generate_node(state: EngPilotState) -> dict:
 
     # 1. No-evidence safety guard
     if not relevant_docs and not web_results:
+        if state.get("web_error"):
+            return {
+                "source_type": "web_unavailable",
+                "citations": [],
+                "answer": (
+                    "External web search is unavailable right now, and the internal "
+                    "knowledge base did not have enough evidence to answer this question."
+                ),
+                "trace": [
+                    {
+                        "node": "generate",
+                        "source_type": "web_unavailable",
+                        "reason": "No KB docs and web_error=True.",
+                    }
+                ],
+            }
         return {
             "source_type": "refused",
             "citations": [],
@@ -308,7 +347,7 @@ def generate_node(state: EngPilotState) -> dict:
             "human",
             f"Question: {state['question']}\n\n"
             f"Source Type: {source_type}\n\n"
-            f"Context:\n{context_text}",
+            f"Context:\n<context>\n{context_text}\n</context>",
         ),
     ])
 
@@ -322,15 +361,11 @@ def generate_node(state: EngPilotState) -> dict:
                 "source_type": source_type,
                 "num_kb_docs": len(relevant_docs),
                 "num_web_results": len(web_results),
+                "web_error": state.get("web_error", False),
                 "citations": dedup_citations,
             }
         ],
     }
-
-
-
-
-
 
 def select_route(
         state:EngPilotState
@@ -349,11 +384,11 @@ def decide_after_grade(
     verdict = state.get("grade_verdict")
     if verdict == "correct":
         return "generate"
-    if verdict == "ambiguous":
-        return "web_search"
     if state.get("retry_count", 0) < MAX_RETRIES:
         return "rewrite_internal"
-    return "web_search"
+    if state.get("allow_web"):
+        return "web_search"
+    return "generate"
 
 def build_workflow():
     graph = StateGraph(EngPilotState)
@@ -402,12 +437,19 @@ def build_workflow():
 
 app=build_workflow()
 
-def run_copilot(question: str, filters: dict | None = None) -> dict:
+def run_copilot(question: str,role: str = "developer", filters: dict | None = None) -> dict:
 
+    if role not in ALLOWED_ROLES:
+        raise ValueError(
+            f"Workflow :Invalid role '{role}'. Allowed roles: {sorted(ALLOWED_ROLES)}"
+        )
     initial_state: EngPilotState = {
         "question": question,
         "search_query": "",
         "filters": filters,
+        "role": role,
+        "allow_web": False,
+        "web_error": False,
         "route": "",
         "docs": [],
         "relevant_docs": [],

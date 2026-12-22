@@ -35,13 +35,13 @@ class TestTokenize(unittest.TestCase):
 
 class TestHybridRetriever(unittest.TestCase):
     GOLDEN_CASES = [
-        ("UnknownHostException for MySQL Host", "01_spring_boot_mysql_hikari_runbook.md"),
-        ("HikariPool-1 connection timeout", "01_spring_boot_mysql_hikari_runbook.md"),
-        ("why does PDF OCR crash on 512MB container", "02_fastapi_ocr_oom_memory_runbook.md"),
-        ("emailTaskExecutor async thread pool", "04_spring_async_email_and_tenant_lookup_runbook.md"),
-        ("IncorrectResultSizeDataAccessException Query did not return a unique result", "06_postmortem_fcm_device_token_500_error.md"),
-        ("RabbitMQ replyCode 312 NO_ROUTE", "07_postmortem_rabbitmq_outbox_dlq_backlog.md"),
-        ("Outfit-Regular font not found in assets", "10_mobile_release_and_fcm_troubleshooting_guide.md"),
+        ("UnknownHostException for MySQL Host", "01_spring_boot_mysql_hikari_runbook.md", "developer"),
+        ("HikariPool-1 connection timeout", "01_spring_boot_mysql_hikari_runbook.md", "developer"),
+        ("why does PDF OCR crash on 512MB container", "02_fastapi_ocr_oom_memory_runbook.md", "developer"),
+        ("emailTaskExecutor async thread pool", "04_spring_async_email_and_tenant_lookup_runbook.md", "developer"),
+        ("IncorrectResultSizeDataAccessException Query did not return a unique result", "06_postmortem_fcm_device_token_500_error.md", "developer"),
+        ("RabbitMQ replyCode 312 NO_ROUTE", "07_postmortem_rabbitmq_outbox_dlq_backlog.md", "sre_admin"),
+        ("Outfit-Regular font not found in assets", "10_mobile_release_and_fcm_troubleshooting_guide.md", "developer"),
     ]
 
     @classmethod
@@ -57,9 +57,9 @@ class TestHybridRetriever(unittest.TestCase):
         self.assertGreater(self.collection.count(), 0)
 
     def test_golden_queries_rank_expected_source_first(self):
-        for query, expected_file in self.GOLDEN_CASES:
-            with self.subTest(query=query):
-                results = hybrid_search(query, final_top_k=4)
+        for query, expected_file, role in self.GOLDEN_CASES:
+            with self.subTest(query=query, role=role):
+                results = hybrid_search(query, role=role, final_top_k=4)
                 self.assertTrue(results, f"Expected results for query: {query}")
                 top = results[0]
                 self.assertEqual(top["metadata"].get("source_file"), expected_file)
@@ -72,9 +72,9 @@ class TestHybridRetriever(unittest.TestCase):
     def test_hybrid_matches_or_beats_dense_only_recall(self):
         dense_hits = 0
         hybrid_hits = 0
-        for query, expected_file in self.GOLDEN_CASES:
+        for query, expected_file, role in self.GOLDEN_CASES:
             d_files = [r["metadata"].get("source_file") for r in dense_search(query, top_k=4)]
-            h_files = [r["metadata"].get("source_file") for r in hybrid_search(query, final_top_k=4)]
+            h_files = [r["metadata"].get("source_file") for r in hybrid_search(query, role=role, final_top_k=4)]
             if expected_file in d_files:
                 dense_hits += 1
             if expected_file in h_files:
@@ -84,6 +84,30 @@ class TestHybridRetriever(unittest.TestCase):
         print(f"\n[Recall@4] Dense-only: {dense_hits}/{total} | Hybrid RRF: {hybrid_hits}/{total}")
         self.assertEqual(hybrid_hits, total)
         self.assertGreaterEqual(hybrid_hits, dense_hits)
+
+    def test_role_isolation_blocks_sre_admin_docs_for_developer(self):
+        restricted_files = {
+            "07_postmortem_rabbitmq_outbox_dlq_backlog.md",
+            "08_security_auth_and_internal_key_policy.md",
+        }
+        for q in ("X-Internal-Key security policy", "RabbitMQ replyCode 312 NO_ROUTE"):
+            dev_files = {r["metadata"].get("source_file") for r in hybrid_search(q, role="developer")}
+            self.assertTrue(dev_files.isdisjoint(restricted_files), f"Developer leaked restricted docs: {dev_files}")
+
+            spoof_files = {
+                r["metadata"].get("source_file")
+                for r in hybrid_search(q, role="developer", filters={"role_sre_admin": True})
+            }
+            self.assertTrue(spoof_files.isdisjoint(restricted_files), f"Filter spoof leaked docs: {spoof_files}")
+
+        sre_files = {
+            r["metadata"].get("source_file")
+            for r in hybrid_search("X-Internal-Key security policy", role="sre_admin")
+        }
+        self.assertIn("08_security_auth_and_internal_key_policy.md", sre_files)
+
+        with self.assertRaises(ValueError):
+            hybrid_search("test", role="invalid_role")
 
     def test_metadata_filters_single_and_multi_key(self):
         postmortem_res = hybrid_search("connection error", filters={"doc_type": "postmortem"})

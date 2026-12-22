@@ -1,20 +1,21 @@
 import os
 from dotenv import load_dotenv
 from tavily import TavilyClient
-
+import logging
 load_dotenv()
 tavily_api_key = os.getenv("TAVILY_API_KEY")
 
 client = TavilyClient(api_key=tavily_api_key) if tavily_api_key else None
+logger = logging.getLogger("EngPilot.web_search")
 
-
-def search_web(query: str, max_results: int = 3) -> list[dict]:
+def search_web(query: str, max_results: int = 3) -> list[dict]|None:
     if not query or not query.strip():
+        logger.warning("Search Web : Query is empty")
         return []
 
     if not client:
-        print("Please set TAVILY_API_KEY environment variable")
-        return []
+        logger.warning("Search Web : TAVILY_API_KEY is missing")
+        return None
 
     results = []
     try:
@@ -39,16 +40,20 @@ def search_web(query: str, max_results: int = 3) -> list[dict]:
                     "score": item.get("score", 0.0),
                 }
             )
+        logger.info(f"Search Web : Found {len(results)} results")
         return results
     except Exception as e:
-        print(f"Search error: {e}")
-        return []
+        logger.exception("Search web : Tavily web search failed: %s", e)
+        return None
 
 
 if __name__ == "__main__":
 
     results = search_web("Render cloud service status outage")
-    for i, item in enumerate(results, start=1):
-        print(
-            f"- {i} : {item['title']}\n  {item['url']}\n  {item['content']}\n  {item['score']}\n"
-        )
+    if results is None:
+        logger.info("Web search unavailable")
+    else :
+        for i, item in enumerate(results, start=1):
+            print(
+                f"- {i} : {item['title']}\n  {item['url']}\n  {item['content']}\n  {item['score']}\n"
+            )

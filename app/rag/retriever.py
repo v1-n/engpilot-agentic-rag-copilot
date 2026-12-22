@@ -16,6 +16,7 @@ RRF_K = 60
 MIN_SIMILARITY = 0.30
 
 STOPWORDS = set(ENGLISH_STOP_WORDS) - {"not", "no", "never"}
+ALLOWED_ROLES = {"developer", "sre_admin"}
 
 
 @lru_cache(maxsize=1)
@@ -235,17 +236,35 @@ def reciprocal_rank_fusion(
     return final_results[:final_top_k]
 
 
+def resolve_role_filters(role: str = "developer", filters: dict | None = None) -> dict:
+    if role not in ALLOWED_ROLES:
+        raise ValueError(
+            f"Retriever :Invalid role '{role}'. Allowed roles: {sorted(ALLOWED_ROLES)}"
+        )
+
+    effective_filters = {
+        k: v
+        for k, v in (filters or {}).items()
+        if not k.startswith("role_")
+    }
+    effective_filters[f"role_{role}"] = True
+    return effective_filters
+
 def hybrid_search(
     query: str,
     filters: dict | None = None,
     top_k: int = TOP_K,
+    role: str = "developer",
     final_top_k: int = FINAL_TOP_K,
 ) -> list[dict]:
+
+    effective_filters = resolve_role_filters(role=role, filters=filters)
+
     bm25, ids, documents, metadatas = get_bm25_index()
 
     dense_results = dense_search(
         query=query,
-        filters=filters,
+        filters=effective_filters,
         top_k=top_k,
     )
     sparse_results = sparse_search(
@@ -254,7 +273,7 @@ def hybrid_search(
         ids=ids,
         documents=documents,
         metadatas=metadatas,
-        filters=filters,
+        filters=effective_filters,
         top_k=top_k,
     )
 
@@ -269,7 +288,7 @@ def hybrid_search(
 if __name__ == "__main__":
     results = hybrid_search(
         "What is the CEO's phone number?",
-        filters={"role_developer": True},
+        filters={"developer": True},
         final_top_k=4,
     )
 
