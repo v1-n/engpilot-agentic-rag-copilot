@@ -26,3 +26,4 @@ rich
 
 pytest
 pytest-mock
+python-multipart

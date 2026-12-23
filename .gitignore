@@ -6,3 +6,7 @@ __pycache__/
 .idea/
 data/vector_store/
 .pytest_cache/
+
+app/db/
+*.db-wal
+*.db-shm

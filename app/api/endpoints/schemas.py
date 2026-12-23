@@ -7,6 +7,7 @@ class ChatRequest(BaseModel):
     filters: dict | None = None
 
 class ChatResponse(BaseModel):
+    log_id: int
     question: str
     answer: str
     source_type: str
@@ -17,3 +18,28 @@ class ChatResponse(BaseModel):
     latency_ms: float
     route :str
     cache_hit: bool = False
+
+class FeedbackRequest(BaseModel):
+    log_id: int = Field(..., ge=1)
+    rating: Literal[1, -1]
+
+
+class FeedbackResponse(BaseModel):
+    ok: bool
+    log_id: int
+    rating: int
+
+class MetricsResponse(BaseModel):
+    total_requests: int
+    cache_hits: int
+    cache_hit_rate_pct: float
+    avg_latency_ms: float
+    counts_by_source: dict[str, int]
+    thumbs_up: int
+    thumbs_down: int
+
+class IngestResponse(BaseModel):
+    ok: bool
+    uploaded_files: list[str]
+    total_chunks: int
+    cleared_cache_rows: int
