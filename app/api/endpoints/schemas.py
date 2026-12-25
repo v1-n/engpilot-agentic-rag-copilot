@@ -1,10 +1,25 @@
-from pydantic import BaseModel,Field
 from typing import Literal
+from pydantic import BaseModel, Field, field_validator
+
+ALLOWED_FILTER_KEYS = {"service", "doc_type"}
+
 
 class ChatRequest(BaseModel):
-    question: str=Field(..., min_length=1, max_length=2000)
-    role: Literal["developer", "sre_admin"] = "developer"
-    filters: dict | None = None
+    question: str = Field(..., min_length=1, max_length=2000)
+    filters: dict[str, str] | None = None
+
+    @field_validator("filters")
+    @classmethod
+    def validate_filters(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        unknown = set(value.keys()) - ALLOWED_FILTER_KEYS
+        if unknown:
+            raise ValueError(
+                f"Unsupported filter key(s): {sorted(unknown)}. Allowed: {sorted(ALLOWED_FILTER_KEYS)}"
+            )
+        cleaned = {k: v.strip() for k, v in value.items() if isinstance(v, str) and v.strip()}
+        return cleaned or None
 
 class ChatResponse(BaseModel):
     log_id: int

@@ -36,6 +36,7 @@ def init_db()->None:
             CREATE TABLE IF NOT EXISTS audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created_at TEXT NOT NULL,
+                user_id TEXT NOT NULL DEFAULT '',
                 question TEXT NOT NULL,
                 role TEXT NOT NULL,
                 route TEXT NOT NULL,
@@ -49,6 +50,16 @@ def init_db()->None:
             ) STRICT;
             """
         )
+        # Safe migration for existing engpilot.db files
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(audit_logs)").fetchall()
+        }
+        if "user_id" not in cols:
+            conn.execute(
+                "ALTER TABLE audit_logs ADD COLUMN user_id TEXT NOT NULL DEFAULT '';"
+            )
+        conn.commit()
 
 def make_cache_key(question:str,role:str,filters:dict|None)->str:
     norm_q = question.strip().lower()
@@ -119,22 +130,24 @@ def clear_query_cache() -> int:
         return cur.rowcount
 
 def log_request(
-        question: str,
-        role: str,
-        route: str,
-        source_type: str,
-        cache_hit: bool,
-        retry_count: int,
-        latency_ms: float,
-        citations: list[str],
-        trace: list[dict[str, Any]],
+    question: str,
+    role: str,
+    route: str,
+    source_type: str,
+    cache_hit: bool,
+    retry_count: int,
+    latency_ms: float,
+    citations: list[str],
+    trace: list[dict[str, Any]],
+    user_id: str = "",
 ) -> int:
     now_iso = datetime.now(timezone.utc).isoformat()
     with closing(_get_conn()) as conn:
-        cur  = conn.execute(
+        cur = conn.execute(
             """
             INSERT INTO audit_logs (
                 created_at,
+                user_id,
                 question,
                 role,
                 route,
@@ -146,10 +159,11 @@ def log_request(
                 trace_json,
                 feedback
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
             """,
             (
                 now_iso,
+                user_id,
                 question,
                 role,
                 route,
@@ -164,19 +178,22 @@ def log_request(
         conn.commit()
         return int(cur.lastrowid)
 
-def save_feedback(log_id: int, rating: int) -> bool:
-    """Record thumbs up (1) or thumbs down (-1) feedback for an audit_logs row."""
+
+def save_feedback(log_id: int, user_id: str, rating: int) -> bool:
+    """Record thumbs up (1) or thumbs down (-1) feedback only for the owning user."""
     if rating not in (1, -1):
-        raise ValueError(f"Invalid rating {rating!r}. Must be 1 (thumbs up) or -1 (thumbs down).")
+        raise ValueError(
+            f"Invalid rating {rating!r}. Must be 1 (thumbs up) or -1 (thumbs down)."
+        )
 
     with closing(_get_conn()) as conn:
         cur = conn.execute(
             """
             UPDATE audit_logs
             SET feedback = ?
-            WHERE id = ?
+            WHERE id = ? AND user_id = ?
             """,
-            (rating, log_id),
+            (rating, log_id, user_id),
         )
         conn.commit()
         return cur.rowcount > 0

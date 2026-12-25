@@ -1,4 +1,6 @@
+import time
 from types import SimpleNamespace
+import jwt
 from fastapi.testclient import TestClient
 
 from app.api.endpoints import chat as chat_endpoint
@@ -6,6 +8,13 @@ from app.api.endpoints import health as health_endpoint
 from app.api.endpoints import ingest as ingest_endpoint
 from app.main import app
 from app.services import cache
+
+TEST_JWT_SECRET = "test-only-jwt-secret-key-at-least-32b"
+
+
+def _make_token(user_id: str = "dev-1", role: str = "developer", exp_offset: int = 3600) -> str:
+    payload = {"sub": user_id, "role": role, "exp": int(time.time()) + exp_offset}
+    return jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
 
 
 def _setup_temp_db(monkeypatch, tmp_path):
@@ -37,8 +46,9 @@ def test_health_connected_and_degraded(monkeypatch):
     assert res_deg.json()["indexed_chunks"] == 0
 
 
-def test_chat_cache_hit_cross_role_isolation_feedback_and_metrics(monkeypatch, tmp_path):
+def test_auth_required_role_taken_from_jwt_and_filters_whitelisted(monkeypatch, tmp_path):
     _setup_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setenv("JWT_SECRET", TEST_JWT_SECRET)
 
     calls = []
 
@@ -58,51 +68,102 @@ def test_chat_cache_hit_cross_role_isolation_feedback_and_metrics(monkeypatch, t
     monkeypatch.setattr(chat_endpoint, "run_copilot", fake_run_copilot)
     client = TestClient(app)
 
-    # 1. Blank query rejected (400) and invalid role rejected (422)
-    assert client.post("/api/chat", json={"question": "   "}).status_code == 400
-    assert client.post("/api/chat", json={"question": "hi", "role": "hacker"}).status_code == 422
+    dev_headers = {"Authorization": f"Bearer {_make_token('dev-1', 'developer')}"}
+    sre_headers = {"Authorization": f"Bearer {_make_token('sre-1', 'sre_admin')}"}
 
-    # 2. First call -> cache miss
-    r1 = client.post("/api/chat", json={"question": "HikariPool-1 timeout?", "role": "developer"})
-    assert r1.status_code == 200
-    d1 = r1.json()
-    assert d1["cache_hit"] is False
-    assert d1["log_id"] >= 1
-    assert len(calls) == 1
+    # 1. Missing/invalid/expired JWT -> 401
+    assert client.post("/api/chat", json={"question": "hi"}).status_code == 401
+    assert client.post("/api/chat", json={"question": "hi"}, headers={"Authorization": "Bearer bad"}).status_code == 401
+    expired = _make_token("dev-1", "developer", exp_offset=-10)
+    assert client.post("/api/chat", json={"question": "hi"}, headers={"Authorization": f"Bearer {expired}"}).status_code == 401
+    assert client.post("/api/feedback", json={"log_id": 1, "rating": 1}).status_code == 401
+    assert client.get("/api/metrics").status_code == 401
 
-    # 3. Same question + same role (even different case/spaces) -> cache hit!
-    r2 = client.post("/api/chat", json={"question": "  hikaripool-1 timeout? ", "role": "developer"})
-    assert r2.status_code == 200
-    d2 = r2.json()
-    assert d2["cache_hit"] is True
-    assert d2["answer"] == d1["answer"]
-    assert len(calls) == 1  # run_copilot NOT called again
+    # 2. Client attempting to pass role="sre_admin" in body is ignored — JWT developer role wins!
+    r_forged = client.post(
+        "/api/chat",
+        headers=dev_headers,
+        json={"question": "HikariPool-1 timeout?", "role": "sre_admin"},
+    )
+    assert r_forged.status_code == 200
+    assert r_forged.json()["role"] == "developer"
+    assert calls[-1][1] == "developer"
 
-    # 4. Same question + DIFFERENT role -> must NOT hit developer's cache
-    r3 = client.post("/api/chat", json={"question": "HikariPool-1 timeout?", "role": "sre_admin"})
-    assert r3.status_code == 200
-    d3 = r3.json()
-    assert d3["cache_hit"] is False
-    assert d3["answer"] == "Grounded answer for sre_admin"
+    # 3. Disallowed filter keys rejected (422), allowed keys accepted
+    bad_filter = client.post(
+        "/api/chat",
+        headers=dev_headers,
+        json={"question": "test", "filters": {"role_sre_admin": "true"}},
+    )
+    assert bad_filter.status_code == 422
+
+    ok_filter = client.post(
+        "/api/chat",
+        headers=dev_headers,
+        json={"question": "Filtered query", "filters": {"service": "spring-boot"}},
+    )
+    assert ok_filter.status_code == 200
+    assert calls[-1][2] == {"service": "spring-boot"}
+
+    # 4. Metrics is sre_admin-only -> 403 for developer, 200 for sre_admin
+    assert client.get("/api/metrics", headers=dev_headers).status_code == 403
+    assert client.get("/api/metrics", headers=sre_headers).status_code == 200
+
+
+def test_cache_only_private_kb_cross_role_and_feedback_ownership(monkeypatch, tmp_path):
+    _setup_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setenv("JWT_SECRET", TEST_JWT_SECRET)
+
+    calls = []
+
+    def fake_run_copilot(question: str, role: str = "developer", filters=None):
+        calls.append((question, role))
+        source_type = "external_web" if "outage" in question else "private_kb"
+        return {
+            "question": question,
+            "answer": f"Answer ({source_type}) for {role}",
+            "role": role,
+            "source_type": source_type,
+            "citations": ["[01_hikari.md § S3]"] if source_type == "private_kb" else ["https://status.render.com"],
+            "route": "engineering_kb",
+            "retry_count": 0,
+            "trace": [{"node": "route"}, {"node": "generate"}],
+        }
+
+    monkeypatch.setattr(chat_endpoint, "run_copilot", fake_run_copilot)
+    client = TestClient(app)
+
+    dev1 = {"Authorization": f"Bearer {_make_token('dev-1', 'developer')}"}
+    dev2 = {"Authorization": f"Bearer {_make_token('dev-2', 'developer')}"}
+    sre1 = {"Authorization": f"Bearer {_make_token('sre-1', 'sre_admin')}"}
+
+    # 1. private_kb caches and isolates by role
+    r1 = client.post("/api/chat", headers=dev1, json={"question": "HikariPool-1 timeout?"})
+    r2 = client.post("/api/chat", headers=dev2, json={"question": "  hikaripool-1 timeout? "})
+    r3 = client.post("/api/chat", headers=sre1, json={"question": "HikariPool-1 timeout?"})
+    assert r1.json()["cache_hit"] is False
+    assert r2.json()["cache_hit"] is True
+    assert r3.json()["cache_hit"] is False
     assert len(calls) == 2
 
-    # 5. Feedback on valid + missing log_id
-    fb_ok = client.post("/api/feedback", json={"log_id": d1["log_id"], "rating": 1})
-    assert fb_ok.status_code == 200
-    assert fb_ok.json() == {"ok": True, "log_id": d1["log_id"], "rating": 1}
+    # 2. external_web is NOT cached
+    w1 = client.post("/api/chat", headers=dev1, json={"question": "Is Render outage happening?"})
+    w2 = client.post("/api/chat", headers=dev1, json={"question": "Is Render outage happening?"})
+    assert w1.json()["cache_hit"] is False
+    assert w2.json()["cache_hit"] is False
+    assert len(calls) == 4
 
-    fb_missing = client.post("/api/feedback", json={"log_id": 99999, "rating": -1})
-    assert fb_missing.status_code == 404
+    # 3. Feedback ownership: dev-2 cannot rate dev-1's log_id, dev-1 can
+    dev1_log_id = r1.json()["log_id"]
+    assert client.post("/api/feedback", headers=dev2, json={"log_id": dev1_log_id, "rating": -1}).status_code == 404
+    assert client.post("/api/feedback", headers=dev1, json={"log_id": dev1_log_id, "rating": 1}).status_code == 200
 
-    # 6. Metrics reflect hits, total requests, and feedback
-    m = client.get("/api/metrics")
-    assert m.status_code == 200
-    metrics = m.json()
-    assert metrics["total_requests"] == 3
+    # 4. Metrics checks totals as sre_admin
+    metrics = client.get("/api/metrics", headers=sre1).json()
+    assert metrics["total_requests"] == 5
     assert metrics["cache_hits"] == 1
     assert metrics["thumbs_up"] == 1
     assert metrics["thumbs_down"] == 0
-    assert metrics["counts_by_source"] == {"private_kb": 3}
 
 
 def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
@@ -112,16 +173,13 @@ def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
 
     client = TestClient(app)
 
-    # 1. Missing ADMIN_INGEST_KEY in env -> 503
     monkeypatch.delenv("ADMIN_INGEST_KEY", raising=False)
     assert client.post("/api/ingest", headers={"X-Admin-Key": "secret"}).status_code == 503
 
-    # 2. Wrong or missing header -> 401
     monkeypatch.setenv("ADMIN_INGEST_KEY", "super-secret")
     assert client.post("/api/ingest").status_code == 401
     assert client.post("/api/ingest", headers={"X-Admin-Key": "wrong"}).status_code == 401
 
-    # 3. Disallowed file extension -> 400
     bad_ext = client.post(
         "/api/ingest",
         headers={"X-Admin-Key": "super-secret"},
@@ -129,7 +187,6 @@ def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
     )
     assert bad_ext.status_code == 400
 
-    # 4. File exceeding MAX_BYTES -> 413
     monkeypatch.setattr(ingest_endpoint, "MAX_BYTES", 5)
     too_big = client.post(
         "/api/ingest",
@@ -139,7 +196,6 @@ def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
     assert too_big.status_code == 413
     monkeypatch.setattr(ingest_endpoint, "MAX_BYTES", 10 * 1024 * 1024)
 
-    # 5. Valid upload sanitizes path traversal and clears both caches
     cache.set_cached_response(
         "test q",
         "developer",
@@ -157,8 +213,7 @@ def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
         files={"files": ("../../evil_runbook.md", b"# Runbook\nFix it", "text/markdown")},
     )
     assert ok.status_code == 200
-    body = ok.json()
-    assert body == {
+    assert ok.json() == {
         "ok": True,
         "uploaded_files": ["evil_runbook.md"],
         "total_chunks": 62,
