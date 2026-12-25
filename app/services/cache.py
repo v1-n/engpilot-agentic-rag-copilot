@@ -81,7 +81,8 @@ def set_cached_response(
         response_data: dict,
         ttl_seconds: int = 3600
 ) -> None:
-    if response_data.get("source_type") == "web_unavailable":
+    CACHEABLE = {"private_kb"}
+    if response_data.get("source_type") not in CACHEABLE:
         return
 
     cache_key = make_cache_key(question, role, filters)

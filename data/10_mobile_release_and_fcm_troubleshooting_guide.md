@@ -24,14 +24,14 @@ on \_SplashScreen.
 
 ## Permanent Fix:
 
-1. Download Outfit-Regular.ttf, Outfit-Medium.ttf, Outfit-SemiBold.ttf, and OutfitBold.ttf into fraudguard-mobile/assets/fonts/.
+1. Download Outfit-Regular.ttf, Outfit-Medium.ttf, Outfit-SemiBold.ttf, and Outfit-Bold.ttf into fraudguard-mobile/assets/fonts/.
 2. Declare - assets/fonts/ under flutter.assets in pubspec.yaml.
 3. Remove GoogleFonts.config.allowRuntimeFetching = false; and the unused import from lib/main.dart.
 4. Run flutter analyze (0 issues) and rebuild APK (Note: hot reload alone cannot package newly added pubspec.yaml assets; a full restart/rebuild is mandatory).
 
 ## 2. API Endpoint &amp; Stale Localhost Cache Purge
 
-In lib/core/constants/api\_constants.dart, productionUrl points to https://fraudguard-backendg3e4.onrender.com/api/v1. Because earlier test builds stored LAN/localhost URLs in SharedPreferences (key custom\_base\_url), ApiConstants.getBaseUrl() explicitly checks and purges saved URLs containing localhost, 127.0.0.1, or stale LAN IPs so production APKs never silently hit dead local addresses.
+In lib/core/constants/api\_constants.dart, productionUrl points to `https://backend.example.onrender.com/api/v1`. Because earlier test builds stored LAN/localhost URLs in SharedPreferences (key custom\_base\_url), ApiConstants.getBaseUrl() explicitly checks and purges saved URLs containing localhost, 127.0.0.1, or stale LAN IPs so production APKs never silently hit dead local addresses.
 
 ## 3. Timeout Tuning for Mobile &amp; Cloud Cold Starts
 
@@ -41,8 +41,7 @@ In lib/core/constants/api\_constants.dart, productionUrl points to https://fraud
 ## 4. Firebase Cloud Messaging (FCM v1) Requirements
 
 - On launch, FcmService().initialize() requests notification permissions and obtains the device registration token.
-- AuthProvider.login() blocks login if fcmToken is null/empty, ensuring every active session
-- can receive real-time alerts (`claim.submitted`, `ai.analysis.ready`, `claim.approved`, `claim.rejected`).
+- AuthProvider.login() blocks login if fcmToken is null/empty, ensuring every active session can receive real-time alerts (`claim.submitted`, `ai.analysis.ready`, `claim.approved`, `claim.rejected`).
 - Tapping an in-app notification deep-links directly to ClaimDetailScreen, InvestigationDetailScreen, or AdminClaimDetailScreen based on user role.
 
 ## 5. Release APK Build &amp; GitHub Distribution Checklist

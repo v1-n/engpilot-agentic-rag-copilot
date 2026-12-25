@@ -6,7 +6,7 @@ Document ID: PM-2026-1028-RMQ | Service: rabbitmq | Access Role: sre_admin ONLY 
 
 ## 1. Messaging Architecture Overview
 
-FraudGuard decouples claim submission from slow AI computer-vision/OCR inspection and Firebase push notifications using RabbitMQ and the Transactional Outbox Pattern. This guarantees that a MySQL claim commit never succeeds while its RabbitMQ event is silently lost (solving the classic dualwrite problem).
+FraudGuard decouples claim submission from slow AI computer-vision/OCR inspection and Firebase push notifications using RabbitMQ and the Transactional Outbox Pattern. This guarantees that a MySQL claim commit never succeeds while its RabbitMQ event is silently lost (solving the classic dual-write problem).
 
 - Topic Exchange: fraudguard.events
 - Claim Analysis Queue: fraudguard.claim.analysis (bound to routing key claim.submitted)
@@ -17,7 +17,7 @@ FraudGuard decouples claim submission from slow AI computer-vision/OCR inspectio
 
 1. When a customer submits a claim, ClaimService writes both the claims row and an outbox\_events row (status PENDING) inside the same MySQL ACID transaction.
 2. A scheduled poller (OutboxRelay) reads PENDING events and publishes them to fraudguard.events.
-3. Broker delivery uses Correlated Publisher Confirms (spring.rabbitmq.publisherconfirm-type=correlated, publisher-returns=true, template.mandatory=true). An event is only marked PUBLISHED after CloudAMQP sends a positive ACK.
+3. Broker delivery uses Correlated Publisher Confirms (`spring.rabbitmq.publisher-confirm-type=correlated`, `publisher-returns=true`, `template.mandatory=true`). An event is only marked PUBLISHED after CloudAMQP sends a positive ACK.
 
 ## 3. Incident Pattern: Consumer Retry Storms &amp; DLQ Spikes
 
@@ -41,7 +41,7 @@ If an AI container crashes mid-request or a broker disconnect drops a message be
 
 Access Restriction: Only sre\_admin engineers with CloudAMQP dashboard credentials may execute DLQ replays.
 
-1. Verify Downstream Health First: Confirm both https://fraudguard-aiservice.onrender.com/health and https://fraudguard-backend-g3e4.onrender.com/ api/v1/health return HTTP 200 OK.
+1. Verify Downstream Health First: Confirm both `https://ai-service.example.onrender.com/health` and `https://backend.example.onrender.com/api/v1/health` return HTTP 200 OK.
 2. Inspect Poison Payloads: In CloudAMQP Management UI -&gt; Queues -&gt; fraudguard.claim.analysis.dlx, use Get Messages (Ack Mode: Nack message requeue true) to inspect headers (`x-death`) and identify why the message failed (e.g., OOM on oversized image vs transient 502).
 3. Check Idempotency: Query MySQL claim\_fraud\_analyses for the `claim\_id` to verify the analysis wasn't already persisted prior to timeout.
 4. Controlled Shovel Replay: Configure a CloudAMQP Shovel from source queue fraudguard.claim.analysis.dlx to destination exchange fraudguard.events with routing key claim.submitted. Monitor AI service RAM usage closely while draining so concurrent OCR jobs do not exceed 512 MB.
@@ -50,4 +50,4 @@ Access Restriction: Only sre\_admin engineers with CloudAMQP dashboard credentia
 ## 6. Connection Troubleshooting Notes
 
 - CloudAMQP Little Lemur listens on port 5672 (plain AMQP) and 5671 (TLS / amqps://).
-- Always ensure RABBITMQ\_VIRTUAL\_HOST matches the username (e.g., lbxfwsah) on shared CloudAMQP instances; using default / results in ACCESS\_REFUSED - Login was refused.
+- Always ensure RABBITMQ\_VIRTUAL\_HOST matches the username (e.g., `your_rmq_user`) on shared CloudAMQP instances; using default `/` results in `ACCESS_REFUSED - Login was refused`.

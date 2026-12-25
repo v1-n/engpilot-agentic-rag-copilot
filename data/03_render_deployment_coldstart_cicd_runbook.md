@@ -10,7 +10,7 @@ last_updated: 2026-10-31
 # Render Deployment, Cold-Start Timeouts & CI/CD Runbook
 
 ## Overview
-Both the Spring Boot Core Backend (`https://fraudguard-backend-g3e4.onrender.com`) and the FastAPI AI Microservice (`https://fraudguard-ai-service.onrender.com`) are deployed as Docker services on Render. This runbook addresses cold-start delays, HTTP 405 browser confusion, and keep-alive automation.
+Both the Spring Boot Core Backend (`https://backend.example.onrender.com`) and the FastAPI AI Microservice (`https://ai-service.example.onrender.com`) are deployed as Docker services on Render. This runbook addresses cold-start delays, HTTP 405 browser confusion, and keep-alive automation.
 
 ## Symptom 1: Mobile Client Throws `TimeoutException: Future not completed`
 **Log Signature:**
@@ -35,8 +35,8 @@ INFO: 10.28.147.15:0 - "GET /api/v1/analyze-claim HTTP/1.1" 405 Method Not Allow
 `/api/v1/analyze-claim` is a `POST`-only endpoint accepting JSON payloads from Spring Boot (`AiAnalysisClient`). Opening the URL in a browser sends a `GET` or `HEAD` request, which FastAPI correctly rejects with `405`.
 
 **How to Verify AI Service Health Properly:**
-* Browser / Uptime Monitor: `GET https://fraudguard-ai-service.onrender.com/health` (returns `{"status":"ok"}`).
-* Interactive Docs: `GET https://fraudguard-ai-service.onrender.com/docs`.
+* Browser / Uptime Monitor: `GET https://ai-service.example.onrender.com/health` (returns `{"status":"ok"}`).
+* Interactive Docs: `GET https://ai-service.example.onrender.com/docs`.
 * Endpoint Smoke Test: `POST /api/v1/analyze-claim` with header `X-Internal-Key`.
 
 ## CI/CD Auto-Deploy Branch Policy

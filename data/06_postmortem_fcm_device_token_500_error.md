@@ -13,7 +13,7 @@ Crucially, entering wrong credentials returned the expected 401 Unauthorized ("I
 ## 2. Customer &amp; Business Impact
 
 - Affected customers with existing multi-registered device records could not access active policies, file new claims, or inspect claim statuses from the mobile app.
-- Initial authentication logs misleadingly showed User logged in: viveknarawade7264@gmail.com followed milliseconds later by an unhandled exception rollback in GlobalExceptionHandler.
+- Initial authentication logs misleadingly showed User logged in: user@example.com followed milliseconds later by an unhandled exception rollback in GlobalExceptionHandler.
 - Because authenticateUser() was annotated with @Transactional, the exception rolled back the newly saved RefreshToken too.
 
 ## 3. Technical Root Cause Analysis
