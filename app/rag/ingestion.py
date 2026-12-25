@@ -226,6 +226,12 @@ def store_in_chromadb(chunks: list[Document], embeddings) -> None:
     documents = [chunk.page_content for chunk in chunks]
     metadatas = [sanitize_metadata(chunk.metadata) for chunk in chunks]
 
+    source_files = {
+        meta["source_file"] for meta in metadatas if meta.get("source_file")
+    }
+    for source_file in source_files:
+        collection.delete(where={"source_file": source_file})
+
     collection.upsert(
         ids=ids,
         documents=documents,

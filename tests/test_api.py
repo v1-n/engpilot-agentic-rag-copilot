@@ -222,3 +222,74 @@ def test_ingest_auth_validation_and_cache_clear(monkeypatch, tmp_path):
     assert (temp_data_dir / "evil_runbook.md").exists()
     assert flags == {"ingested": True, "cleared_retriever": True}
     assert cache.get_cached_response("test q", "developer", None) is None
+
+
+def test_ingest_lock_returns_409_and_releases_on_error(monkeypatch, tmp_path):
+    _setup_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setenv("ADMIN_INGEST_KEY", "super-secret")
+    client = TestClient(app)
+
+    # 1. Simulate another ingest holding the lock -> 409 Conflict
+    assert ingest_endpoint._ingest_lock.acquire(blocking=False)
+    try:
+        conflict = client.post(
+            "/api/ingest",
+            headers={"X-Admin-Key": "super-secret"},
+        )
+        assert conflict.status_code == 409
+        assert "already in progress" in conflict.json()["detail"].lower()
+    finally:
+        ingest_endpoint._ingest_lock.release()
+
+    # 2. If ingest_documents raises (500), lock must still be released for subsequent calls
+    def _boom():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(ingest_endpoint, "ingest_documents", _boom)
+    failed = client.post("/api/ingest", headers={"X-Admin-Key": "super-secret"})
+    assert failed.status_code == 500
+
+    monkeypatch.setattr(ingest_endpoint, "ingest_documents", lambda: None)
+    monkeypatch.setattr(ingest_endpoint, "clear_retriever_cache", lambda: None)
+    monkeypatch.setattr(ingest_endpoint, "get_collection", lambda: SimpleNamespace(count=lambda: 61))
+    recovered = client.post("/api/ingest", headers={"X-Admin-Key": "super-secret"})
+    assert recovered.status_code == 200
+
+
+def test_store_in_chromadb_deletes_stale_chunks_on_reingest(monkeypatch, tmp_path):
+    import chromadb
+    import numpy as np
+    from langchain_core.documents import Document
+    from app.rag import ingestion
+
+    temp_data = tmp_path / "data"
+    temp_data.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ingestion, "DATA_DIR", temp_data)
+
+    v1_chunks = [
+        Document(
+            page_content="Chunk 1 content",
+            metadata={"chunk_id": "doc_sec_001", "source_file": "doc.md", "allowed_roles": ["developer"]},
+        ),
+        Document(
+            page_content="Chunk 2 content (will become stale)",
+            metadata={"chunk_id": "doc_sec_002", "source_file": "doc.md", "allowed_roles": ["developer"]},
+        ),
+    ]
+    ingestion.store_in_chromadb(v1_chunks, np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]))
+
+    # Re-ingest shortened file with only 1 chunk
+    v2_chunks = [
+        Document(
+            page_content="Updated chunk 1 content",
+            metadata={"chunk_id": "doc_sec_001", "source_file": "doc.md", "allowed_roles": ["developer"]},
+        ),
+    ]
+    ingestion.store_in_chromadb(v2_chunks, np.array([[1.0, 0.0, 0.0]]))
+
+    client = chromadb.PersistentClient(path=str(temp_data / "vector_store"))
+    col = client.get_collection(ingestion.COLLECTION_NAME)
+    stored = col.get()
+    assert stored["ids"] == ["doc_sec_001"]
+    assert stored["documents"] == ["Updated chunk 1 content"]
+

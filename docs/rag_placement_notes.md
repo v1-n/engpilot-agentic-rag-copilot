@@ -856,3 +856,48 @@ In RAG, a **citation** is a verifiable source tag attached to a claim, root caus
 ### 12. Quantization (`FP16`, `Int8`, `PQ`)
 * **Meaning:** Compressing high-precision 32-bit float (`FP32`) embedding weights or vectors into smaller `16-bit` (`FP16`), `8-bit` (`Int8`), or **Product Quantization (`PQ`)** codes.
 * **Why It Matters:** Shrinks vector index RAM usage by **$2\times–16\times$** when scaling from `61` chunks to **10M+ documents** so HNSW stays in fast RAM.
+
+---
+
+## 14. What Is Better Than Cosine Similarity? (Placement Interview Deep Dive)
+
+### First: Clear Up the Distance-Metric Trap!
+If an interviewer asks *"Is Dot Product or Euclidean ($L_2$) better than Cosine Similarity?"*, **know this math:**
+* When embeddings are **L2-normalized** (`normalize_embeddings=True`, like `all-MiniLM-L6-v2` in EngPilot):
+  * **Cosine Similarity = Dot Product (Inner Product)** ($\cos\theta = \mathbf{a}\cdot\mathbf{b}$).
+  * **Euclidean ($L_2$) Distance** gives the **exact same ranking** ($d_{L2}^2 = 2(1 - \cos\theta)$).
+* *(Dot Product is only slightly faster in raw vector math because it skips dividing by vector norms at query time if vectors are pre-normalized — it does **not** improve accuracy over Cosine.)*
+
+---
+
+### What Actually Beats Plain Cosine Similarity in Production RAG?
+
+#### 1. **Cross-Encoder Reranking** *(The #1 Accuracy Upgrade Over Cosine!)*
+* **Why Cosine (Bi-Encoder) hits a ceiling:** A Bi-Encoder compresses the *entire* query into 1 vector and the *entire* chunk into 1 vector **independently**, then compares them with a single angle. The query words and document words **never interact token-by-token**.
+* **How a Cross-Encoder beats it:** Feeds **`[CLS] Query [SEP] Document [SEP]`** into a transformer together (e.g., `ms-marco-MiniLM-L-6-v2`, `bge-reranker-large`, Cohere Rerank) so **every query token attends to every document token** via full cross-attention.
+* **Latency Trade-off (Two-Stage Retrieval):** Cross-Encoders are too slow to scan 1M chunks, so production RAG uses:
+  1. **Stage 1 (Fast, `~10–20 ms`):** Cosine HNSW + BM25 RRF fetches **top-20 to 50** candidates.
+  2. **Stage 2 (Accurate, `~50–150 ms`):** Cross-Encoder reranks those 20–50 candidates down to **top-4**.
+
+#### 2. **Hybrid Search (Cosine + BM25 + RRF)** *(Already Used in EngPilot!)*
+* **Why it beats Cosine-only:** Cosine misses exact error codes, IDs, and rare acronyms (`HikariPool-1`, `HTTP 405`, `Exit 137`, `X-Internal-Key`), while **BM25** catches exact keyword matches and **RRF** combines both rankings without incompatible score scaling.
+
+#### 3. **ColBERT / Late Interaction (`MaxSim` Over Token Vectors)**
+* **How it works:** Instead of 1 vector per chunk, stores **one vector per token**. At query time, each query token finds its maximum cosine similarity (`MaxSim`) across all tokens in a chunk and sums them.
+* **Pros & Cons:** Much higher fine-grained precision than single-vector Cosine and faster than a full Cross-Encoder, **but** requires $10\times–50\times$ more vector RAM/disk.
+
+#### 4. **MMR (Maximal Marginal Relevance)** *(Better Diversity, Not Just Similarity)*
+* **Problem with pure Cosine:** Top-4 chunks are often 4 nearly identical paragraphs saying the same thing, starving the LLM of other needed sections.
+* **How MMR beats it:** Balances `relevance(query, doc)` against `similarity(doc, already_selected_docs)` so the final top-4 covers **diverse, non-redundant** evidence.
+
+---
+
+### Quick Interview Comparison Table
+
+| Method | Accuracy | Latency | RAM / Cost | Best Use Case |
+| :--- | :--- | :--- | :--- | :--- |
+| **Cosine / Dot Product (Bi-Encoder)** | Good | **Fastest (`< 15 ms`)** | Low | Stage-1 semantic candidate retrieval at scale |
+| **Hybrid (Cosine + BM25 + RRF)** | **Better** | **Fast (`< 25 ms`)** | Low–Med | Engineering, code, legal, or ID-heavy docs (**EngPilot**) |
+| **Two-Stage + Cross-Encoder Reranker** | **Highest** | Medium (`+50–150 ms`) | Medium | High-precision top-4/top-5 selection on noisy top-20 |
+| **ColBERT (Late Interaction)** | Very High | Medium | **High** | Token-level precision across large corpora |
+| **MMR** | Better Coverage | Fast | Low | Avoiding duplicate/redundant chunks in top-$K$ |

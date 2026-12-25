@@ -1,5 +1,6 @@
 import hmac
 import os
+import threading
 from logging import getLogger
 from pathlib import Path
 
@@ -18,6 +19,7 @@ BASE_DIR = Path(__file__).resolve().parents[3]
 DATA_DIR = BASE_DIR / "data"
 ALLOWED_EXTENSIONS = {".md", ".pdf"}
 MAX_BYTES = 10 * 1024 * 1024  # 10 MB
+_ingest_lock = threading.Lock()
 
 
 def _verify_admin_key(x_admin_key: str | None) -> None:
@@ -63,22 +65,29 @@ def ingest(
     # 1. Fail-closed constant-time admin key check
     _verify_admin_key(x_admin_key)
 
-    # 2. Validate & save any uploaded .md / .pdf files
-    uploaded_files: list[str] = []
-    for upload in files:
-        if not upload.filename:
-            continue
-        uploaded_files.append(_save_upload(upload))
+    # 2. Prevent concurrent ingest runs from racing on files, ChromaDB, or caches
+    if not _ingest_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Ingestion already in progress")
 
-    # 3. Re-index KB and clear both in-memory & SQLite caches
     try:
-        ingest_documents()
-        clear_retriever_cache()
-        cleared_cache_rows = clear_query_cache()
-        total_chunks = get_collection().count()
-    except Exception:
-        logger.exception("Ingestion pipeline failed")
-        raise HTTPException(status_code=500, detail="Ingestion pipeline failed")
+        # 3. Validate & save any uploaded .md / .pdf files
+        uploaded_files: list[str] = []
+        for upload in files:
+            if not upload.filename:
+                continue
+            uploaded_files.append(_save_upload(upload))
+
+        # 4. Re-index KB and clear both in-memory & SQLite caches
+        try:
+            ingest_documents()
+            clear_retriever_cache()
+            cleared_cache_rows = clear_query_cache()
+            total_chunks = get_collection().count()
+        except Exception:
+            logger.exception("Ingestion pipeline failed")
+            raise HTTPException(status_code=500, detail="Ingestion pipeline failed")
+    finally:
+        _ingest_lock.release()
 
     logger.info(
         "ingest uploaded=%d total_chunks=%d cleared_cache_rows=%d",
