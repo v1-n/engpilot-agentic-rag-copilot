@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
 from logging import getLogger
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.api.router import api_router
 from app.rag.retriever import get_collection
@@ -44,3 +46,10 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+FRONTEND_INDEX = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend():
+    return FileResponse(FRONTEND_INDEX)

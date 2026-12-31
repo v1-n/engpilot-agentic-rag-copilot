@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EngPilot — Agentic Engineering Copilot</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121a2e;
+      --surface-2: #18233d;
+      --border: #263455;
+      --text: #e6ecf7;
+      --muted: #93a4c4;
+      --accent: #4f8cff;
+      --accent-hover: #3b76e8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --radius: 10px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 1.25rem;
+      display: grid;
+      gap: 1rem;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      margin: 0.15rem 0 0;
+      color: var(--muted);
+      font-size: 0.875rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+    }
+
+    .auth-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      align-items: end;
+    }
+
+    .field {
+      display: grid;
+      gap: 0.3rem;
+      flex: 1;
+      min-width: 180px;
+    }
+
+    label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    input, select, textarea, button {
+      font: inherit;
+      color: var(--text);
+    }
+
+    input, select, textarea {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.55rem 0.75rem;
+      width: 100%;
+    }
+
+    input:focus, select:focus, textarea:focus, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button {
+      background: var(--accent);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 0.55rem 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    button.secondary {
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+
+    button.secondary:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: var(--surface-2);
+    }
+
+    [role="tablist"] {
+      display: flex;
+      gap: 0.25rem;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+
+    [role="tab"] {
+      position: relative;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      padding: 0.65rem 1rem;
+      color: var(--muted);
+      flex: none;
+    }
+
+    [role="tab"]:hover { background: transparent; color: var(--text); }
+
+    [role="tab"][aria-selected="true"] {
+      color: var(--text);
+    }
+
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .filters-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .actions-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .meta-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .answer-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.95rem 1.05rem;
+      margin-bottom: 0.75rem;
+      overflow-x: auto;
+    }
+
+    .answer-box > :first-child { margin-top: 0; }
+    .answer-box > :last-child { margin-bottom: 0; }
+
+    .answer-box p { margin: 0.55rem 0; }
+    .answer-box h1, .answer-box h2, .answer-box h3, .answer-box h4 {
+      margin: 0.85rem 0 0.4rem;
+      line-height: 1.3;
+    }
+    .answer-box ul, .answer-box ol {
+      margin: 0.45rem 0;
+      padding-left: 1.35rem;
+    }
+    .answer-box li { margin: 0.2rem 0; }
+
+    .answer-box code {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.1rem 0.35rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.86em;
+    }
+
+    .answer-box pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      overflow-x: auto;
+      margin: 0.6rem 0;
+    }
+
+    .answer-box pre code {
+      background: transparent;
+      border: none;
+      padding: 0;
+    }
+
+    .answer-box table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.65rem 0;
+      font-size: 0.9rem;
+    }
+
+    .answer-box th, .answer-box td {
+      border: 1px solid var(--border);
+      padding: 0.5rem 0.65rem;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .answer-box th {
+      background: rgba(79, 140, 255, 0.12);
+      font-weight: 700;
+    }
+
+    .answer-box tr:nth-child(even) td {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .citations {
+      margin: 0.5rem 0 0.75rem;
+      padding-left: 1.2rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .feedback-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+
+    .feedback-btn[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: #1f335c;
+    }
+
+    details {
+      margin-top: 0.75rem;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    details pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      overflow-x: auto;
+      color: var(--text);
+      font-size: 0.8rem;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .stat-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.8rem;
+    }
+
+    .stat-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .stat-value {
+      font-size: 1.35rem;
+      font-weight: 700;
+      margin-top: 0.15rem;
+    }
+
+    .status-msg {
+      margin-top: 0.65rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .status-msg.error { color: #fca5a5; }
+    .status-msg.ok { color: #86efac; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <div class="brand">
+        <h1>EngPilot</h1>
+        <p>RBAC-Scoped Agentic Engineering Copilot (Hybrid RAG + LangGraph CRAG)</p>
+      </div>
+      <div id="health-pill" class="pill" aria-live="polite">
+        <span id="health-dot" class="dot"></span>
+        <span id="health-text">Checking health...</span>
+      </div>
+    </header>
+
+    <section class="card" aria-label="Authentication">
+      <div class="auth-row">
+        <div class="field">
+          <label for="jwt-input">Bearer JWT Token</label>
+          <input id="jwt-input" type="password" placeholder="Paste HS256 JWT (sub + role: developer | sre_admin)" autocomplete="off" />
+        </div>
+        <button id="save-jwt-btn" type="button" class="secondary">Save Token</button>
+        <button id="clear-jwt-btn" type="button" class="secondary">Clear</button>
+      </div>
+      <div id="auth-status" class="status-msg" aria-live="polite"></div>
+      <details>
+        <summary>How to mint a local dev / sre_admin JWT for testing</summary>
+        <pre>python -c "import os, time, jwt; print(jwt.encode({'sub':'dev-1','role':'developer','exp':int(time.time())+3600}, os.environ['JWT_SECRET'], algorithm='HS256'))"</pre>
+      </details>
+    </section>
+
+    <div role="tablist" aria-label="EngPilot views">
+      <button type="button" role="tab" id="tab-chat" aria-selected="true">Chat &amp; Feedback</button>
+      <button type="button" role="tab" id="tab-metrics" aria-selected="false">Admin Metrics</button>
+    </div>
+
+    <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
+      <form id="chat-form" class="card">
+        <div class="field">
+          <label for="question-input">Engineering Question</label>
+          <textarea id="question-input" rows="3" required placeholder="e.g. Why is HikariPool-1 timing out in Spring Boot?"></textarea>
+        </div>
+
+        <div class="filters-row">
+          <div class="field">
+            <label for="service-filter">Service Filter (optional)</label>
+            <select id="service-filter">
+              <option value="">All services</option>
+              <option value="spring-boot">spring-boot</option>
+              <option value="fastapi">fastapi</option>
+              <option value="rabbitmq">rabbitmq</option>
+              <option value="mobile">mobile</option>
+              <option value="general">general</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="doctype-filter">Doc Type Filter (optional)</label>
+            <select id="doctype-filter">
+              <option value="">All doc types</option>
+              <option value="runbook">runbook</option>
+              <option value="postmortem">postmortem</option>
+              <option value="policy">policy</option>
+              <option value="api_spec">api_spec</option>
+              <option value="handbook">handbook</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <span id="chat-status" class="status-msg" aria-live="polite"></span>
+          <button id="ask-btn" type="submit">Ask EngPilot</button>
+        </div>
+      </form>
+
+      <article id="result-card" class="card" hidden style="margin-top: 1rem;">
+        <div class="meta-badges" id="result-badges"></div>
+        <div class="answer-box" id="result-answer"></div>
+        <div>
+          <strong>Citations</strong>
+          <ul class="citations" id="result-citations"></ul>
+        </div>
+
+        <div class="feedback-row">
+          <span style="font-size:0.85rem; color: var(--muted);">Was this answer helpful?</span>
+          <button id="thumb-up" type="button" class="secondary feedback-btn" aria-pressed="false">Helpful (+1)</button>
+          <button id="thumb-down" type="button" class="secondary feedback-btn" aria-pressed="false">Not Helpful (-1)</button>
+          <span id="feedback-status" class="status-msg" style="margin-top:0;" aria-live="polite"></span>
+        </div>
+
+        <details>
+          <summary>Execution Trace (LangGraph nodes)</summary>
+          <pre id="result-trace"></pre>
+        </details>
+      </article>
+    </section>
+
+    <section id="panel-metrics" role="tabpanel" aria-labelledby="tab-metrics" hidden>
+      <div class="card">
+        <div class="actions-row" style="margin-top:0;">
+          <div>
+            <strong>Observability Metrics</strong>
+            <div class="status-msg" style="margin-top:0.15rem;">Requires an <code>sre_admin</code> JWT token.</div>
+          </div>
+          <button id="refresh-metrics-btn" type="button" class="secondary">Refresh Metrics</button>
+        </div>
+
+        <div id="metrics-status" class="status-msg" aria-live="polite"></div>
+        <div id="metrics-grid" class="metrics-grid" hidden></div>
+
+        <details id="metrics-sources-wrap" hidden>
+          <summary>Counts by Source Type</summary>
+          <pre id="metrics-sources"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN_KEY = "engpilot_jwt";
+    const jwtInput = document.getElementById("jwt-input");
+    const authStatus = document.getElementById("auth-status");
+
+    let currentLogId = null;
+
+    function getToken() {
+      return sessionStorage.getItem(TOKEN_KEY) || "";
+    }
+
+    function decodeJwtPayload(token) {
+      try {
+        const part = token.split(".")[1];
+        if (!part) return null;
+        const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+        return JSON.parse(atob(base64));
+      } catch {
+        return null;
+      }
+    }
+
+    function renderAuthStatus() {
+      const token = getToken();
+      jwtInput.value = token;
+      if (!token) {
+        authStatus.textContent = "No JWT saved. Requests will return 401 until a token is saved.";
+        authStatus.className = "status-msg";
+        return;
+      }
+      const claims = decodeJwtPayload(token);
+      if (claims && claims.role) {
+        authStatus.textContent = `Token active — user: ${claims.sub || "unknown"}, role: ${claims.role}`;
+        authStatus.className = "status-msg ok";
+      } else {
+        authStatus.textContent = "Token saved (could not decode claims preview).";
+        authStatus.className = "status-msg";
+      }
+    }
+
+    document.getElementById("save-jwt-btn").addEventListener("click", () => {
+      const val = jwtInput.value.trim();
+      if (val) sessionStorage.setItem(TOKEN_KEY, val);
+      else sessionStorage.removeItem(TOKEN_KEY);
+      renderAuthStatus();
+    });
+
+    document.getElementById("clear-jwt-btn").addEventListener("click", () => {
+      sessionStorage.removeItem(TOKEN_KEY);
+      renderAuthStatus();
+    });
+
+    async function loadHealth() {
+      const dot = document.getElementById("health-dot");
+      const text = document.getElementById("health-text");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        dot.className = `dot ${data.status === "ok" ? "ok" : "warn"}`;
+        text.textContent = `${data.status.toUpperCase()} • ${data.indexed_chunks} chunks`;
+      } catch {
+        dot.className = "dot err";
+        text.textContent = "API unreachable";
+      }
+    }
+
+    // Accessible tab switching
+    const tabs = [
+      { tab: document.getElementById("tab-chat"), panel: document.getElementById("panel-chat") },
+      { tab: document.getElementById("tab-metrics"), panel: document.getElementById("panel-metrics") },
+    ];
+
+    function selectTab(index) {
+      tabs.forEach((item, i) => {
+        const active = i === index;
+        item.tab.setAttribute("aria-selected", String(active));
+        item.panel.hidden = !active;
+      });
+      if (index === 1) loadMetrics();
+    }
+
+    tabs.forEach((item, idx) => {
+      item.tab.addEventListener("click", () => selectTab(idx));
+      item.tab.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight") selectTab((idx + 1) % tabs.length);
+        if (e.key === "ArrowLeft") selectTab((idx - 1 + tabs.length) % tabs.length);
+      });
+    });
+
+    function addBadge(container, label) {
+      const span = document.createElement("span");
+      span.className = "pill";
+      span.textContent = label;
+      container.appendChild(span);
+    }
+
+    // Chat submit
+    document.getElementById("chat-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const question = document.getElementById("question-input").value.trim();
+      const service = document.getElementById("service-filter").value;
+      const docType = document.getElementById("doctype-filter").value;
+      const statusEl = document.getElementById("chat-status");
+      const askBtn = document.getElementById("ask-btn");
+
+      if (!question) return;
+
+      const filters = {};
+      if (service) filters.service = service;
+      if (docType) filters.doc_type = docType;
+
+      askBtn.disabled = true;
+      statusEl.textContent = "Running EngPilot agent...";
+      statusEl.className = "status-msg";
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${getToken()}`,
+          },
+          body: JSON.stringify({
+            question,
+            filters: Object.keys(filters).length ? filters : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || `HTTP ${res.status}`);
+        }
+
+        currentLogId = data.log_id;
+        document.getElementById("result-card").hidden = false;
+
+        const badges = document.getElementById("result-badges");
+        badges.replaceChildren();
+        addBadge(badges, `source: ${data.source_type}`);
+        addBadge(badges, `route: ${data.route}`);
+        addBadge(badges, `role: ${data.role}`);
+        addBadge(badges, data.cache_hit ? "cache: HIT" : "cache: MISS");
+        addBadge(badges, `retries: ${data.retry_count}`);
+        addBadge(badges, `${data.latency_ms} ms`);
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderInline(raw) {
+      let out = escapeHtml(raw);
+      out = out.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
+      out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+      out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      return out;
+    }
+
+    function parseTableRow(line) {
+      return line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((cell) => cell.trim());
+    }
+
+    function renderMarkdown(md) {
+      const text = (md || "").replace(/\r\n/g, "\n");
+      const codeBlocks = [];
+      const withoutCode = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+        const idx = codeBlocks.length;
+        codeBlocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+        return `\u0000CODE${idx}\u0000`;
+      });
+
+      const lines = withoutCode.split("\n");
+      const html = [];
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+          i++;
+          continue;
+        }
+
+        const codeMatch = trimmed.match(/^\u0000CODE(\d+)\u0000$/);
+        if (codeMatch) {
+          html.push(codeBlocks[Number(codeMatch[1])]);
+          i++;
+          continue;
+        }
+
+        // Markdown table
+        if (
+          trimmed.includes("|") &&
+          i + 1 < lines.length &&
+          /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[i + 1])
+        ) {
+          const headers = parseTableRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim().includes("|")) {
+            rows.push(parseTableRow(lines[i]));
+            i++;
+          }
+          const ths = headers.map((h) => `<th>${renderInline(h)}</th>`).join("");
+          const trs = rows
+            .map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`)
+            .join("");
+          html.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+          continue;
+        }
+
+        // Headings
+        const heading = trimmed.match(/^(#{1,4})\s+(.*)$/);
+        if (heading) {
+          const level = heading[1].length;
+          html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+          i++;
+          continue;
+        }
+
+        // Unordered list
+        if (/^[-*]\s+/.test(trimmed)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+            items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+            i++;
+          }
+          html.push(`<ul>${items.join("")}</ul>`);
+          continue;
+        }
+
+        // Ordered list
+        if (/^\d+\.\s+/.test(trimmed)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+            i++;
+          }
+          html.push(`<ol>${items.join("")}</ol>`);
+          continue;
+        }
+
+        // Paragraph
+        const para = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+          !/^\s*[-*]\s+/.test(lines[i]) &&
+          !/^\s*\d+\.\s+/.test(lines[i]) &&
+          !/^\u0000CODE\d+\u0000$/.test(lines[i].trim())
+        ) {
+          para.push(renderInline(lines[i].trim()));
+          i++;
+        }
+        html.push(`<p>${para.join("<br>")}</p>`);
+      }
+
+      return html.join("");
+    }
+
+        document.getElementById("result-answer").innerHTML = renderMarkdown(data.answer);
+
+        const citList = document.getElementById("result-citations");
+        citList.replaceChildren();
+        if (data.citations && data.citations.length) {
+          data.citations.forEach((c) => {
+            const li = document.createElement("li");
+            li.textContent = c;
+            citList.appendChild(li);
+          });
+        } else {
+          const li = document.createElement("li");
+          li.textContent = "None";
+          citList.appendChild(li);
+        }
+
+        document.getElementById("result-trace").textContent = JSON.stringify(data.trace, null, 2);
+        document.getElementById("thumb-up").setAttribute("aria-pressed", "false");
+        document.getElementById("thumb-down").setAttribute("aria-pressed", "false");
+        document.getElementById("feedback-status").textContent = "";
+
+        statusEl.textContent = `Completed (log_id=${data.log_id})`;
+        statusEl.className = "status-msg ok";
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+        statusEl.className = "status-msg error";
+      } finally {
+        askBtn.disabled = false;
+      }
+    });
+
+    async function sendFeedback(rating) {
+      if (!currentLogId) return;
+      const fbStatus = document.getElementById("feedback-status");
+      const upBtn = document.getElementById("thumb-up");
+      const downBtn = document.getElementById("thumb-down");
+
+      try {
+        const res = await fetch("/api/feedback", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${getToken()}`,
+          },
+          body: JSON.stringify({ log_id: currentLogId, rating }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        upBtn.setAttribute("aria-pressed", String(rating === 1));
+        downBtn.setAttribute("aria-pressed", String(rating === -1));
+        fbStatus.textContent = rating === 1 ? "Saved: Helpful (+1)" : "Saved: Not Helpful (-1)";
+        fbStatus.className = "status-msg ok";
+      } catch (err) {
+        fbStatus.textContent = `Error: ${err.message}`;
+        fbStatus.className = "status-msg error";
+      }
+    }
+
+    document.getElementById("thumb-up").addEventListener("click", () => sendFeedback(1));
+    document.getElementById("thumb-down").addEventListener("click", () => sendFeedback(-1));
+
+    async function loadMetrics() {
+      const statusEl = document.getElementById("metrics-status");
+      const grid = document.getElementById("metrics-grid");
+      const sourcesWrap = document.getElementById("metrics-sources-wrap");
+      statusEl.textContent = "Loading metrics...";
+      statusEl.className = "status-msg";
+
+      try {
+        const res = await fetch("/api/metrics", {
+          headers: { "Authorization": `Bearer ${getToken()}` },
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        const stats = [
+          ["Total Requests", data.total_requests],
+          ["Cache Hits", data.cache_hits],
+          ["Cache Hit Rate", `${data.cache_hit_rate_pct}%`],
+          ["Avg Latency", `${data.avg_latency_ms} ms`],
+          ["Helpful (+1)", data.thumbs_up],
+          ["Not Helpful (-1)", data.thumbs_down],
+        ];
+
+        grid.replaceChildren();
+        stats.forEach(([label, value]) => {
+          const card = document.createElement("div");
+          card.className = "stat-card";
+          const l = document.createElement("div");
+          l.className = "stat-label";
+          l.textContent = label;
+          const v = document.createElement("div");
+          v.className = "stat-value";
+          v.textContent = String(value);
+          card.append(l, v);
+          grid.appendChild(card);
+        });
+
+        grid.hidden = false;
+        document.getElementById("metrics-sources").textContent = JSON.stringify(data.counts_by_source, null, 2);
+        sourcesWrap.hidden = false;
+        statusEl.textContent = "Updated.";
+        statusEl.className = "status-msg ok";
+      } catch (err) {
+        grid.hidden = true;
+        sourcesWrap.hidden = true;
+        statusEl.textContent = `Error: ${err.message}`;
+        statusEl.className = "status-msg error";
+      }
+    }
+
+    document.getElementById("refresh-metrics-btn").addEventListener("click", loadMetrics);
+
+    renderAuthStatus();
+    loadHealth();
+  </script>
+</body>
+</html>

@@ -272,7 +272,7 @@ def hybrid_search(
         bm25=bm25,
         ids=ids,
         documents=documents,
-        metadatas=metadatas,
+         metadatas=metadatas,
         filters=effective_filters,
         top_k=top_k,
     )

@@ -15,7 +15,7 @@
 
 ## 2. Why Standalone LLMs Aren't Enough
 
-![Standalone LLM limitations and startup data need](img.png)
+![Standalone LLM limitations and startup data need](images/img.png)
 
 ### Standard LLM Flow
 `User` → `Query + Prompt` → `LLM` (e.g., OpenAI GPT models trained on billions of tokens up to a cutoff date) → `Output` (generated content)
@@ -42,9 +42,9 @@
 
 ## 3. Traditional RAG Architecture
 
-![Traditional RAG detailed pipeline](img_1.png)
+![Traditional RAG detailed pipeline](images/img_1.png)
 
-![Traditional RAG block diagram](img_2.png)
+![Traditional RAG block diagram](images/img_2.png)
 
 Traditional RAG consists of **two main pipelines** connected by a **Vector Database (`VectorStore`)** acting as the **Knowledge Base**:
 
@@ -59,7 +59,7 @@ Prepares raw company data so it can be searched semantically.
 6. **Vector DB / VectorStore:** Stores the vectors (along with chunk text & metadata) as an updatable **Knowledge Base**.
 
 #### Deep Dive: Parsing, Chunking, Context Size & Similarity Search
-![Data ingestion, chunking, context size, and similarity search](img_3.png)
+![Data ingestion, chunking, context size, and similarity search](images/img_3.png)
 
 * **Metadata, Content & Structure:** During **Data Ingestion** (`PDF`, `HTML`, `Excel`, `dB`), **Data Parsing** extracts not just raw text (`Content`), but also **`Metadata`** (source file, page number, section title) and **`Document Structure`** (headings, tables, paragraphs) so chunks retain meaning.
 * **Splitting into Chunks (`Chunk 1`, `Chunk 2`, `Chunk 3`, `Chunk 4`):** Large documents are broken into smaller chunks before embedding.
@@ -69,7 +69,7 @@ Prepares raw company data so it can be searched semantically.
 * **Vector DB & `Similarity Search`:** Each chunk is converted (`Text → Vectors`) and stored in the `Vector DB`. At query time, the DB performs **similarity search** (e.g., cosine similarity) to return the closest matching chunks.
 
 #### Hybrid Search Architecture (Dense + Sparse Retrieval)
-![How Hybrid Search Works](img_4.png)
+![How Hybrid Search Works](images/img_4.png)
 
 Pure vector search captures meaning well but struggles with exact error codes (`HikariPool-1`, `HTTP 405`, `Exit 137`), names, and rare identifiers. **Hybrid Search** solves this by running **two retrievers in parallel** and merging their results:
 
@@ -101,9 +101,9 @@ $$\text{BM25}(D, Q) = \sum_{i=1}^{n} \text{IDF}(q_i) \cdot \frac{f(q_i, D) \cdot
 ---
 
 #### Reciprocal Rank Fusion (RRF) — Diagram & Calculation
-![Reciprocal Rank Fusion Diagram](img_5.png)
+![Reciprocal Rank Fusion Diagram](images/img_5.png)
 
-![Reciprocal Rank Fusion Calculation](img_6.png)
+![Reciprocal Rank Fusion Calculation](images/img_6.png)
 
 **Why RRF?** Vector Search outputs Cosine/L2 distances (`0.0–1.0` or `0–2`) while BM25 outputs unbounded keyword scores (`0–25+`). Because their scales are incompatible, you **cannot** directly add raw scores. **RRF ignores raw scores and combines documents using only their rank positions ($R_d$):**
 
@@ -508,7 +508,7 @@ graph = builder.compile()
 
 ## 10. Corrective RAG (CRAG) Architecture — Paper Breakdown & EngPilot Design
 
-![Corrective RAG (CRAG) Architecture](img_9.png)
+![Corrective RAG (CRAG) Architecture](images/img_9.png)
 
 ### 10.1 How CRAG Works Step-by-Step (`img_9.png`)
 
@@ -901,3 +901,59 @@ If an interviewer asks *"Is Dot Product or Euclidean ($L_2$) better than Cosine 
 | **Two-Stage + Cross-Encoder Reranker** | **Highest** | Medium (`+50–150 ms`) | Medium | High-precision top-4/top-5 selection on noisy top-20 |
 | **ColBERT (Late Interaction)** | Very High | Medium | **High** | Token-level precision across large corpora |
 | **MMR** | Better Coverage | Fast | Low | Avoiding duplicate/redundant chunks in top-$K$ |
+
+---
+
+## 15. How to Select Chunk Size, Chunk Overlap, Temperature & Other RAG/LLM Parameters
+
+Interviewers frequently ask: *"Why did you pick `chunk_size=1000`, `chunk_overlap=150`, `temperature=0.0`, and `top_k=4`?"* Always answer with **trade-offs + how you validate them with evals**, never *"I guessed"*.
+
+### 1. Chunk Size (`chunk_size = 1000` characters / ~200–250 tokens)
+* **Too Small (e.g. `150–250` chars):**
+  * Pros: Very specific vector match.
+  * Cons: Splits a fix away from its symptom, breaks code blocks/YAML configs, and loses surrounding context.
+* **Too Large (e.g. `3000–4000` chars):**
+  * Pros: Preserves whole sections.
+  * Cons: Embedding vector averages too many unrelated topics (**topic dilution**), hurting Cosine similarity, and fills the LLM context window with irrelevant noise ("Lost in the Middle").
+* **Why `1000` chars works well in EngPilot:**
+  * EngPilot first splits structurally with `MarkdownHeaderTextSplitter` (`#`, `##`, `###`) so each runbook section stays intact, then uses `RecursiveCharacterTextSplitter(chunk_size=1000)` only on oversized sections.
+  * **Rule of thumb:** `500–1200` chars (or `200–400` tokens) for technical runbooks/FAQs; validate by checking `Recall@4` and `Context Precision` when sweeping `500`, `1000`, `1500`.
+
+### 2. Chunk Overlap (`chunk_overlap = 150` characters / ~15%)
+* **Why overlap exists:** Prevents a critical sentence or command at a chunk boundary from being cut in half without context.
+* **Too Low (`0%`):** Sentences/steps split across two chunks lose meaning in both.
+* **Too High (`40–50%`):** Duplicates the same text across adjacent chunks, wasting vector DB storage, slowing ingestion, and causing top-4 results to contain near-identical copies of the same paragraph.
+* **Rule of thumb:** **10%–20% of `chunk_size`** (`150` for `1000` in EngPilot) — just enough to bridge boundary sentences without flooding top-$K$ with duplicates.
+
+### 3. Temperature (`temperature = 0.0` vs `0.3`)
+* `temperature` scales the logits before softmax:
+  * **`0.0` (Greedy / Deterministic):** Always picks the highest-probability token.
+  * **`0.7–1.0` (Creative):** Flattens the distribution so lower-probability tokens get sampled more often.
+* **How EngPilot chooses `temperature`:**
+  * **`0.0`** for **Routing, Grading, Rewriting, and RAG Answer Generation** — you want deterministic structured JSON (`RouteDecision`, `GradeDecision`, `RewriteDecision`) and strict adherence to retrieved runbooks with **zero creative invention**.
+  * **`0.3`** for **Chitchat** (`chitchat` node in `app/rag/workflow.py`) — slightly warmer, natural conversational tone when no technical facts are being retrieved.
+* **Interview rule:** *"Factual RAG & JSON tool/routing calls -> `0.0`; conversational/creative writing -> `0.3–0.7`."*
+
+### 4. Top-$K$ (`TOP_K = 10` per branch -> `FINAL_TOP_K = 4` after RRF)
+* **Why two numbers (`10` -> `4`)?**
+  * Each retrieval branch (`dense_search` and `sparse_search`) fetches a wider candidate pool (`TOP_K = 10`) so **Reciprocal Rank Fusion (RRF)** has enough overlap to promote chunks that rank well in *both* semantic and keyword search.
+  * Only the top **`FINAL_TOP_K = 4`** chunks go into the LLM prompt to keep latency low, reduce token cost, and avoid diluting the prompt with low-relevance chunks.
+
+### 5. Similarity Cutoff (`MIN_SIMILARITY = 0.30`)
+* **Why we need a threshold:** ChromaDB always returns the nearest $K$ vectors even if the query is completely unrelated (e.g., *"What is the best pizza recipe?"*).
+* **Too High (`0.75`):** Rejects valid paraphrased questions because `all-MiniLM-L6-v2` cosine similarities for real matches often sit around `0.35–0.65`.
+* **Too Low (`0.0`):** Lets garbage chunks into RRF and the LLM grader.
+* **`0.30` in EngPilot:** Acts as a fast first-pass noise filter on dense retrieval while the **CRAG LLM Grader** makes the final semantic relevance decision.
+
+### 6. Other Important LLM & Retrieval Parameters to Know
+| Parameter | What It Controls | Typical RAG Setting | Why |
+| :--- | :--- | :--- | :--- |
+| **`max_tokens`** | Caps output length | `512–1024` | Prevents runaway generation cost & keeps answers concise |
+| **`top_p` (Nucleus Sampling)** | Samples from smallest token set summing to probability $p$ | `1.0` (when `temperature=0.0`) | Don't tune both `temperature` and `top_p` together; keep `top_p=1.0` when `temperature=0` |
+| **`ef_construction` / `HNSW space`** | Index build quality & distance metric | `space="cosine"`, `ef_construction=200` | Matches L2-normalized embeddings and builds a high-recall HNSW graph |
+| **RRF `k` constant** | Controls rank smoothing (`1 / (k + rank)`) | `k = 60` | Standard default from the RRF paper; stops rank #1 from completely dominating |
+| **`max_retries`** | Bounds CRAG self-correction loop | `1` internal rewrite | Prevents infinite retry loops & keeps tail latency bounded |
+| **`timeout`** | Max wait per LLM / API call | `20–30s` | Protects FastAPI workers from hanging on upstream API stalls |
+
+### 30-Second Interview Answer
+> *"We don't pick RAG hyperparameters blindly — we start from proven baselines and verify them with offline regression evals. In EngPilot, we split by Markdown headers first and cap chunks at `1000` chars with `150` (~15%) overlap so error symptoms and fixes stay together without topic dilution. We fetch `top_k=10` from both Dense (`MIN_SIMILARITY=0.30`) and BM25, fuse them with RRF (`k=60`) down to `final_top_k=4`, and run the CRAG router/grader/generator at `temperature=0.0` for deterministic JSON and grounded answers."*
