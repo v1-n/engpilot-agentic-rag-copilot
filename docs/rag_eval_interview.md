@@ -100,6 +100,10 @@ You test the **Retriever** and **Generator** separately so you know *which* half
 * if retrival bring 3 correct then recall is 3/5
   * *Why it matters:* If the retriever misses the right doc, the LLM can never answer faithfully.
 * **Precision@K:** Out of the $K$ retrieved chunks, how many are actually relevant (signal vs. noise)?
+
+
+recall is close to  zero means retrival failed to retrive all relevent content
+presion is close to zero means noise data retrive along with relavent data
 * **MRR (Mean Reciprocal Rank):** Rewards putting the *first* relevant chunk at rank #1 ($\frac{1}{\text{rank}}$).
 * **In EngPilot:** Comparing `dense_search` vs `hybrid_search` (Dense + BM25 + RRF) in `app/rag/retriever.py` on golden queries (like `HikariPool-1` or `replyCode 312 NO_ROUTE`).
 
@@ -228,6 +232,45 @@ Notice that as **$K$ increases**, the denominator of Precision ($K$) grows while
 5. **MMR (Maximal Marginal Relevance):** Deduplicates near-identical chunks so every slot in top-$K$ adds new information.
 
 ---
+
+## Common Interview Q&A: Faithfulness vs. Answer Relevancy vs. Correctness (with LLM-as-a-Judge Example)
+
+### 1. Faithfulness (Groundedness) — *"Did the LLM hallucinate?"*
+check weather the all give ans from retrive contex if not then it hallucinate
+
+* **Compares:** **Retrieved Context $\leftrightarrow$ Generated Answer** *(Reference-Free — no `reference_answer` needed)*
+* **How it works (Claim Verification):**
+  1. Break the generated answer into individual factual claims.
+  2. Check each claim against the retrieved chunks.
+  3. $\text{Faithfulness} = \frac{\text{Claims supported by context}}{\text{Total claims in answer}}$.
+* **Example:**
+  * **Retrieved Context:** *"HikariPool-1 exhausts connections when `spring.jpa.open-in-view=true` or external HTTP calls run inside `@Transactional`."*
+  * **Answer A:** *"It happens because `open-in-view` or `@Transactional` HTTP calls hold connections."* $\rightarrow$ `2/2` supported $\rightarrow$ **Faithfulness = `1.0`**.
+  * **Answer B:** *"It happens because `open-in-view` is enabled; fix it by setting `maximum-pool-size=500`."* (`500` is NOT in the context!) $\rightarrow$ `1/2` supported $\rightarrow$ **Faithfulness = `0.5` (Hallucination)**.
+
+### 2. Answer Relevancy — *"Did it actually answer the question?"*
+tell ans is relevent to the question
+* **Compares:** **User Question $\leftrightarrow$ Generated Answer** *(Reference-Free)*
+* **Why Faithfulness alone isn't enough:** An answer can be 100% faithful to the retrieved text yet completely dodge the user's question.
+* **Example:**
+  * **Question:** *"Why is HikariPool-1 timing out in Spring Boot?"*
+  * **Answer:** *"FraudGuard uses Spring Boot with Aiven Cloud MySQL 8.4 and HikariCP."*
+  * **Scores:** **Faithfulness = `1.0`** (true in the doc), **Answer Relevancy = `0.2`** (never explained *why* it times out).
+
+### 3. Correctness — *"Is it factually right compared to the golden answer?"*
+tell by checking llm ans withh golden datasent ans 
+
+* **Compares:** **Generated Answer $\leftrightarrow$ `reference_answer`** *(Reference-Based — uses `goldens/golden_dataset.json`)*
+* **Why you still need Correctness:**
+  * If the retriever fetched the **wrong** doc and the LLM faithfully summarized it: **Faithfulness = `1.0`**, **Correctness = `0.0`** (wrong fix for the user).
+
+| Metric | Compares | Needs Golden Answer? | Catches What? |
+| :--- | :--- | :--- | :--- |
+| **Faithfulness** | Context $\leftrightarrow$ Answer | No (Reference-Free) | Hallucinations / invented facts |
+| **Answer Relevancy** | Question $\leftrightarrow$ Answer | No (Reference-Free) | Evasive, incomplete, or off-topic answers |
+| **Correctness** | Answer $\leftrightarrow$ `reference_answer` | Yes (Reference-Based) | End-to-end wrong answers (bad retrieval or bad reasoning) |
+
+
 
 ## 30-Second Interview Summary
 > *"I evaluate RAG across 4 stages. First, **Component** eval tests the retriever (`Recall@K`, `Precision@K`, `MRR` — programmatic on golden labels) and generator (`Faithfulness`, `Answer Relevance`, `Citations` on hand-fed golden context) in isolation. Second, **Pipeline** eval wires them together using the **RAG Triad** on real retrieved chunks. Third, **Application** eval checks if the whole product is shippable: **Correctness, Completeness, Style, Safety (RBAC/PII/prompt-injection), and Operations (latency/cost)**, plus **Regression** diffs whenever we change chunking or models. Finally, **Online** eval monitors production via sampled LLM-judges, logged latency/cache/👍👎 proxies, and drift tracking."*
